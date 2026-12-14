@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katteræs</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#8fd0ff; font-family:"Segoe UI", sans-serif; color:#fff; }
+  canvas#c { display:block; width:100%; height:100%; }
+  .hud { position:fixed; top:8px; pointer-events:none; text-align:center; font-weight:800; font-size:22px; text-shadow:0 2px 4px #123, 0 0 3px #123; }
+  .hud .big { font-size:40px; color:#ffe14d; }
+  #map { position:fixed; left:10px; bottom:10px; width:170px; height:170px; background:rgba(10,30,60,.55); border-radius:14px; pointer-events:none; }
+  #banner { position:fixed; left:0; right:0; top:32%; text-align:center; font-size:64px; font-weight:900; pointer-events:none; text-shadow:0 4px 8px #123, 0 0 4px #123; }
+  #split { position:fixed; top:0; bottom:0; left:50%; width:6px; margin-left:-3px; background:#fff; }
+  #menu { position:fixed; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:12px;
+          background:rgba(12,35,70,.85); text-align:center; padding:14px; overflow:auto; }
+  .hidden { display:none !important; }
+  h1 { margin:0; font-size:48px; color:#ffe14d; }
+  p { margin:0; line-height:1.5; max-width:640px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  button { font:800 18px "Segoe UI", sans-serif; padding:10px 20px; border-radius:6px; border:3px solid #7cc4ff; background:#1e5a99; color:#fff; cursor:pointer; }
+  button.on { background:#ffe14d; border-color:#ffe14d; color:#123; }
+  #start { font-size:28px; padding:12px 50px; background:#2fbf71; border-color:#2fbf71; }
+  td { padding:2px 14px; text-align:left; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="split" class="hidden"></div>
+<div class="hud" id="hud0"></div>
+<div class="hud" id="hud1"></div>
+<canvas id="map" width="170" height="170" class="hidden"></canvas>
+<div id="banner"></div>
+<div id="menu">
+  <h1 id="title">🐱💣 Katteræs 🏎️</h1>
+  <p id="msg">Du er katten i racerbilen! Skyd bomber på menneskene, og kom først i mål efter 3 omgange.<br>Bilen giver selv gas, så du skal bare styre og skyde.</p>
+  <div class="row" id="players"><button data-v="1" class="on">1 spiller (kat)</button><button data-v="2">2 spillere (kat mod menneske)</button></div>
+  <div class="row" id="diff"><button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button></div>
+  <table>
+    <tr><td></td><td style="color:#ffb45c">Katten</td><td style="color:#8dff9a">Mennesket (spiller 2)</td></tr>
+    <tr><td>Styr</td><td>Piletaster ⬅ ➡</td><td>A D</td></tr>
+    <tr><td>Skyd bombe</td><td>Mellemrum eller Enter</td><td>E</td></tr>
+    <tr><td>Brems / bak</td><td>⬇</td><td>S</td></tr>
+  </table>
+  <button id="start">Kør!</button>
+  <small>P = pause · M = lyd til/fra · Esc = menu</small>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("c");
+const gl = cv.getContext("webgl", {antialias:true});
+
+/* ================= lille 3D-motor ================= */
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
+  attribute vec3 p, n; uniform mat4 vp, m; uniform vec3 s2, eye; varying float light, fog;
+  void main() {
+    vec4 w = m * vec4(p, 1.0);
+    vec3 nn = normalize(mat3(m[0].xyz, m[1].xyz, m[2].xyz) * (n / s2));
+    light = 0.62 + 0.45 * max(dot(nn, normalize(vec3(0.4, 1.0, 0.3))), 0.0);
+    fog = clamp((distance(w.xyz, eye) - 50.0) / 80.0, 0.0, 1.0);
+    gl_Position = vp * w;
+  }`));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+  precision mediump float; uniform vec3 color; varying float light, fog;
+  void main() { gl_FragColor = vec4(mix(color * light, vec3(0.56, 0.82, 1.0), fog), 1.0); }`));
+gl.linkProgram(prog); gl.useProgram(prog);
+const loc = {p:gl.getAttribLocation(prog, "p"), n:gl.getAttribLocation(prog, "n")};
+for (const u of ["vp", "m", "s2", "eye", "color"]) loc[u] = gl.getUniformLocation(prog, u);
+gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.n);
+gl.enable(gl.DEPTH_TEST);
+
+function mesh(verts, idx) {
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return {vb, ib, len:idx.length};
+}
+/* flade lavet af et gitter: f(u,v) giver [x,y,z,nx,ny,nz] */
+function surface(nu, nv, f) {
+  const v = [], ix = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) v.push(...f(i / nu, j / nv));
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * (nu + 1) + i, b = a + nu + 1;
+    ix.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  return mesh(v, ix);
+}
+const TAU = Math.PI * 2;
+const SPHERE = surface(18, 12, (u, v) => { const a = u * TAU, b = v * Math.PI, x = Math.sin(b) * Math.cos(a), y = Math.cos(b), z = Math.sin(b) * Math.sin(a); return [x, y, z, x, y, z]; });
+const CYL = surface(18, 3, (u, v) => {   // radius 1, fra y=0 til y=1, med låg
+  const a = u * TAU, c = Math.cos(a), s = Math.sin(a);
+  const k = Math.round(v * 3);
+  if (k === 0) return [0, 1, 0, 0, 1, 0];
+  if (k === 1) return [c, 1, s, 0, 1, 0];
+  if (k === 2) return [c, 1, s, c, 0, s];
+  return [c, 0, s, c, 0, s];
+});
+const CONE = surface(18, 1, (u, v) => { const a = u * TAU, c = Math.cos(a), s = Math.sin(a); return v === 0 ? [0, 1, 0, c * .7, .7, s * .7] : [c, 0, s, c * .7, .7, s * .7]; });
+const TORUS = surface(22, 10, (u, v) => { const a = u * TAU, b = v * TAU, r = 1 + .42 * Math.cos(b); return [r * Math.cos(a), .42 * Math.sin(b), r * Math.sin(a), Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)]; });
+const BOX = (() => {
+  const v = [], ix = [];
+  const faces = [[[1,0,0],[0,1,0],[0,0,1]], [[-1,0,0],[0,1,0],[0,0,1]], [[0,1,0],[1,0,0],[0,0,1]], [[0,-1,0],[1,0,0],[0,0,1]], [[0,0,1],[1,0,0],[0,1,0]], [[0,0,-1],[1,0,0],[0,1,0]]];
+  faces.forEach(([n, a, b], f) => {
+    for (const [s, t] of [[-1,-1],[1,-1],[1,1],[-1,1]]) v.push(n[0] + a[0]*s + b[0]*t, n[1] + a[1]*s + b[1]*t, n[2] + a[2]*s + b[2]*t, ...n);
+    const o = f * 4; ix.push(o, o+1, o+2, o, o+2, o+3);
+  });
+  return mesh(v, ix);
+})();
+
+const M = new Float32Array(16);
+let bound = null;
+/* tegn en form: position, størrelse, farve, drejning (y) og vip (x) */
+function draw(shape, x, y, z, sx, sy, sz, color, yaw = 0, tilt = 0) {
+  if (bound !== shape) {
+    bound = shape;
+    gl.bindBuffer(gl.ARRAY_BUFFER, shape.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.ib);
+    gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 24, 12);
+  }
+  const c = Math.cos(yaw), s = Math.sin(yaw), ct = Math.cos(tilt), st = Math.sin(tilt);
+  M[0] = c * sx;       M[1] = 0;        M[2] = -s * sx;      M[3] = 0;
+  M[4] = s * st * sy;  M[5] = ct * sy;  M[6] = c * st * sy;  M[7] = 0;
+  M[8] = s * ct * sz;  M[9] = -st * sz; M[10] = c * ct * sz; M[11] = 0;
+  M[12] = x;           M[13] = y;       M[14] = z;           M[15] = 1;
+  gl.uniformMatrix4fv(loc.m, false, M);
+  gl.uniform3f(loc.s2, sx * sx, sy * sy, sz * sz);
+  gl.uniform3fv(loc.color, color);
+  gl.drawElements(gl.TRIANGLES, shape.len, gl.UNSIGNED_SHORT, 0);
+}
+function viewProj(eye, at, aspect) {
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const z = norm(sub(eye, at)), x = norm(cross([0,1,0], z)), y = cross(z, x);
+  // lodret synsfelt udvides på smalle skærme (delt skærm)
+  const fy = 1 / Math.tan((aspect < 1 ? 1.25 : 1.05) / 2), fx = fy / aspect, near = .2, far = 220;
+  const A = (far + near) / (near - far), B = 2 * far * near / (near - far);
+  const V = [[...x, -dot(x, eye)], [...y, -dot(y, eye)], [...z, -dot(z, eye)], [0,0,0,1]];
+  const P = [[fx,0,0,0], [0,fy,0,0], [0,0,A,B], [0,0,-1,0]];
+  const out = new Float32Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) out[c * 4 + r] = P[r][0]*V[0][c] + P[r][1]*V[1][c] + P[r][2]*V[2][c] + P[r][3]*V[3][c];
+  return out;
+}
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+
+/* ================= lyd ================= */
+let ac, sound = true;
+function tone(freq, dur, delay = 0, type = "triangle", vol = .12) {
+  if (!sound || !ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
+  o.type = type; o.frequency.value = freq;
+  a.gain.setValueAtTime(vol, t); a.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+const jingle = n => n.forEach((f, i) => tone(f, .18, i * .1));
+
+/* ================= banen ================= */
+const PTS = [[0,-42],[28,-42],[46,-28],[44,-6],[24,2],[26,20],[44,34],[30,48],[4,40],[-20,48],[-44,36],[-46,12],[-28,0],[-46,-18],[-34,-40]];
+const HALF = 5.5, LAPS = 3, TRACK = [];
+for (let i = 0; i < PTS.length; i++) {
+  const [a, b, c, d] = [-1, 0, 1, 2].map(k => PTS[(i + k + PTS.length) % PTS.length]);
+  for (let j = 0; j < 14; j++) {
+    const t = j / 14;
+    const f = k => .5 * (2*b[k] + (c[k]-a[k])*t + (2*a[k]-5*b[k]+4*c[k]-d[k])*t*t + (3*b[k]-a[k]-3*c[k]+d[k])*t*t*t);
+    TRACK.push({x:f(0), z:f(1)});
+  }
+}
+const N = TRACK.length;
+TRACK.forEach((p, i) => {
+  const q = TRACK[(i + 1) % N];
+  p.yaw = Math.atan2(q.x - p.x, q.z - p.z); p.len = Math.hypot(q.x - p.x, q.z - p.z);
+});
+const at = i => TRACK[((i % N) + N) % N];
+/* punkt på banen, forskudt til siden */
+function onTrack(i, side) { const p = at(i); return {x:p.x + Math.cos(p.yaw) * side, z:p.z - Math.sin(p.yaw) * side, yaw:p.yaw}; }
+function nearest(x, z) { let b = 0, bd = 1e9; TRACK.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; b = i; } }); return {i:b, d:Math.sqrt(bd)}; }
+
+const C = {grass:hex("#54c45a"), stud:hex("#63d869"), road:hex("#5d6470"), road2:hex("#676e7b"), red:hex("#ff4141"), white:hex("#ffffff"),
+  black:hex("#1d1d24"), yellow:hex("#ffd731"), blue:hex("#2f7dff"), skin:hex("#ffcc99"), orange:hex("#ff9a2e"), brown:hex("#8b5a2b"),
+  green:hex("#2fa84f"), purple:hex("#a55cff"), pink:hex("#ff77c0"), cyan:hex("#35d6e8"), grey:hex("#b9c0cc")};
+const COLORS = [C.red, C.blue, C.yellow, C.purple, C.cyan, C.pink, C.orange];
+const BOOSTS = [30, 95, 150].map((i, k) => ({i, ...onTrack(i, (k - 1) * 2.5)}));
+
+/* pynt: klodstræer, klodshuse og knopper i græsset */
+const trees = [], houses = [], studs = [];
+(function () {
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let tries = 0; tries < 2000 && (trees.length < 60 || houses.length < 16); tries++) {
+    const x = (r() - .5) * 130, z = (r() - .5) * 130, d = nearest(x, z).d;
+    if (d > HALF + 8 && houses.length < 16 && r() < .25) houses.push({x, z, col:COLORS[r() * COLORS.length | 0], h:2 + r() * 3, yaw:r() * 6});
+    else if (d > HALF + 5.5 && trees.length < 60) trees.push({x, z, s:.8 + r() * .6});
+  }
+  for (let i = 0; i < 220; i++) { const x = (r() - .5) * 125, z = (r() - .5) * 125; if (nearest(x, z).d > HALF + 2) studs.push({x, z}); }
+})();
+
+function drawWorld() {
+  draw(BOX, 0, -.55, 0, 70, .5, 70, C.grass);
+  for (const s of studs) draw(CYL, s.x, -.06, s.z, .45, .16, .45, C.stud);
+  TRACK.forEach((p, i) => {
+    draw(BOX, p.x, -.06 + (i % 2) * .004, p.z, HALF, .08, p.len * .75, i % 8 < 4 ? C.road : C.road2, p.yaw);
+    if (i % 2 === 0) for (const side of [-HALF, HALF]) {
+      const q = onTrack(i, side);
+      draw(BOX, q.x, .1, q.z, .35, .14, p.len, i % 4 ? C.red : C.white, p.yaw);
+    }
+    if (i % 6 === 0) draw(BOX, p.x, .035, p.z, .12, .01, p.len * .7, C.white, p.yaw);
+  });
+  for (let k = 0; k < 12; k++) for (let j = 0; j < 2; j++) {       // ternet målstreg og portal
+    const q = onTrack(j, -HALF + .46 + k * .92);
+    draw(BOX, q.x, .045, q.z, .46, .01, .46, (k + j) % 2 ? C.black : C.white, q.yaw);
+  }
+  for (const side of [-HALF - 1, HALF + 1]) { const q = onTrack(0, side); draw(BOX, q.x, 3, q.z, .4, 3, .4, C.yellow, q.yaw); }
+  const g = at(0); draw(BOX, g.x, 6.2, g.z, HALF + 1.4, .55, .3, C.red, g.yaw);
+  for (let k = -5; k <= 5; k += 2) { const q = onTrack(0, k); draw(BOX, q.x, 6.2, q.z, .5, .4, .34, C.white, q.yaw); }
+  for (const b of BOOSTS) for (let k = 0; k < 3; k++) {            // turbofelter
+    const f = (k - 1) * .8, glow = Math.floor(time * 6 + k) % 3 === 0 ? C.white : C.yellow;
+    for (const d of [-1, 1]) draw(BOX, b.x + Math.sin(b.yaw) * (f - .3) + Math.cos(b.yaw) * d * .5, .06, b.z + Math.cos(b.yaw) * (f - .3) - Math.sin(b.yaw) * d * .5, .65, .02, .16, glow, b.yaw + d * .7);
+  }
+  for (const t of trees) {
+    draw(BOX, t.x, 1.2 * t.s, t.z, .4 * t.s, 1.2 * t.s, .4 * t.s, C.brown);
+    draw(BOX, t.x, 3.1 * t.s, t.z, 1.4 * t.s, .9 * t.s, 1.4 * t.s, C.green);
+    draw(BOX, t.x, 4.4 * t.s, t.z, .8 * t.s, .5 * t.s, .8 * t.s, C.green);
+  }
+  for (const h of houses) {
+    draw(BOX, h.x, h.h / 2, h.z, 2, h.h / 2, 2, h.col, h.yaw);
+    draw(BOX, h.x, h.h + .3, h.z, 2.3, .3, 2.3, C.white, h.yaw);
+    for (const d of [-1, 1]) for (const e of [-1, 1]) draw(CYL, h.x + d * .8, h.h + .6, h.z + e * .8, .4, .2, .4, C.white);
+    draw(BOX, h.x + Math.sin(h.yaw) * 2, .9, h.z + Math.cos(h.yaw) * 2, .5, .9, .06, C.brown, h.yaw);
+  }
+}
+
+/* ================= spillet ================= */
+const DIFF = [
+  {speed:13.5, reload:7,   aim:.35},
+  {speed:16,   reload:4.5, aim:.65},
+  {speed:18,   reload:3,   aim:.9}
+];
+const HUMAN_NAMES = ["Far", "Mor", "Hr. Hansen", "Fru Jensen"];
+const keys = new Set();
+let cars = [], players = [], bombs = [], sparks = [];
+let numPlayers = 1, diff = 0, state = "menu", time = 0, countdown = 0, banner = "", bannerT = 0, finishers = 0, endT = 0;
+function say(t, s = 1.5) { banner = t; bannerT = s; }
+
+function makeCar(i, kind, name, col, human) {
+  const start = onTrack(N - 5 - i * 3, i % 2 ? 2.2 : -2.2);
+  return {x:start.x, z:start.z, y:0, yaw:start.yaw, v:0, idx:nearest(start.x, start.z).i, lap:-1, kind, name, col, human,
+          cool:0, spin:0, safe:0, boost:0, hits:0, done:0, lane:(i % 3 - 1) * 2.4, skin:i};
+}
+
+function start() {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  ac.resume();
+  cars = [makeCar(4, "cat", "Katten", C.orange, 0)];
+  if (numPlayers === 2) cars.push(makeCar(3, "human", "Spiller 2", C.green, 1));
+  [C.blue, C.purple, C.red, C.cyan].slice(0, 5 - numPlayers).forEach((col, i) => {
+    cars.push(makeCar(i, "human", HUMAN_NAMES[i], col, null));
+  });
+  players = cars.filter(c => c.human !== null);
+  bombs = []; sparks = []; finishers = 0; endT = 0; countdown = 3.6; keys.clear(); state = "play";
+  $("menu").classList.add("hidden"); $("start").blur();
+}
+
+const progress = c => c.done ? 1e7 - c.done : c.lap * N + c.idx;
+const rank = c => 1 + cars.filter(o => progress(o) > progress(c)).length;
+
+function boom(x, y, z) {
+  for (let i = 0; i < 30; i++) sparks.push({x, y:y + .3, z, vx:(Math.random() - .5) * 12, vy:Math.random() * 9, vz:(Math.random() - .5) * 12,
+    t:.9, col:COLORS[i % COLORS.length]});
+  tone(90, .35, 0, "sawtooth", .18); tone(55, .4, .05, "square", .14);
+}
+
+function fire(c) {
+  c.cool = c.human !== null ? .9 : DIFF[diff].reload * (.7 + Math.random() * .6);
+  let dir = c.yaw, dist = 14;
+  // bomben hjælper med at ramme en bil foran
+  let best = 28;
+  for (const o of cars) {
+    if (o === c || o.done) continue;
+    const d = Math.hypot(o.x - c.x, o.z - c.z), a = Math.atan2(o.x - c.x, o.z - c.z);
+    if (d < best && Math.cos(a - c.yaw) > .8) { best = d; dir = a; dist = d + o.v * d / 34 * .9; }
+  }
+  const speed = Math.max(34, c.v + 18), flight = dist / speed;
+  bombs.push({x:c.x + Math.sin(c.yaw) * 1.4, y:2, z:c.z + Math.cos(c.yaw) * 1.4, vx:Math.sin(dir) * speed, vz:Math.cos(dir) * speed,
+    vy:(-2 + .5 * 20 * flight * flight) / Math.max(flight, .1), owner:c, t:0});
+  if (c.human !== null) tone(220, .15, 0, "square", .1);
+}
+
+function steerAI(c, dt) {
+  const ahead = onTrack(c.idx + 6, c.lane);
+  let turn = Math.atan2(ahead.x - c.x, ahead.z - c.z) - c.yaw;
+  turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+  c.yaw += Math.max(-2.8 * dt, Math.min(2.8 * dt, turn));
+  if (Math.random() < dt * .2) c.lane = (Math.random() - .5) * 6;
+}
+
+function updateCar(c, dt) {
+  c.cool -= dt; c.safe -= dt; c.boost -= dt;
+  const D = DIFF[diff];
+  let max = c.human !== null ? 18 : D.speed;
+  // computerbilerne venter lidt, hvis de er langt foran, så løbet bliver spændende
+  if (c.human === null) {
+    const lead = progress(c) - Math.max(...players.map(progress));
+    if (lead > 30) max *= .82; else if (lead < -60) max *= 1.12;
+  }
+  if (c.spin > 0) { c.spin -= dt; max = 3; }
+  if (c.boost > 0 && c.spin <= 0) max = 27;
+
+  if (c.human !== null && !c.done) {
+    const maps = c.human === 0
+      ? {left:["ArrowLeft"], right:["ArrowRight"], down:["ArrowDown"], fire:["Space", "Enter", "NumpadEnter", "ShiftRight"]}
+      : {left:["KeyA"], right:["KeyD"], down:["KeyS"], fire:["KeyE"]};
+    const held = n => maps[n].some(k => keys.has(k));
+    const steer = (held("left") ? 1 : 0) - (held("right") ? 1 : 0);
+    if (c.spin <= 0) c.yaw += steer * 2.4 * dt * (held("down") ? -.6 : 1) * (held("down") && c.v > 0 ? -1 : 1);
+    if (held("down")) max = -6;
+    // styrehjælp på Let: bilen drejer blidt med banen, når man ikke selv styrer
+    if (diff === 0 && !steer && !held("down") && c.spin <= 0) {
+      const a = onTrack(c.idx + 7, 0);
+      let t = Math.atan2(a.x - c.x, a.z - c.z) - c.yaw; t = Math.atan2(Math.sin(t), Math.cos(t));
+      c.yaw += Math.max(-1.3 * dt, Math.min(1.3 * dt, t));
+    }
+    if (held("fire") && c.cool <= 0 && c.spin <= 0) fire(c);
+  } else {
+    steerAI(c, dt);
+    if (c.human === null && c.cool <= 0 && c.spin <= 0 && !c.done) {
+      // menneskene skyder kun nogle gange, når en spiller er foran dem
+      const t = players.find(p => { const d = Math.hypot(p.x - c.x, p.z - c.z); return d < 22 && Math.cos(Math.atan2(p.x - c.x, p.z - c.z) - c.yaw) > .85; });
+      if (t && Math.random() < D.aim) fire(c); else c.cool = 1;
+    }
+  }
+
+  const off = nearest(c.x, c.z).d > HALF + .3;
+  if (off && c.boost <= 0) max = Math.min(max, 9);
+  c.v += Math.max(-30 * dt, Math.min((c.boost > 0 ? 30 : 11) * dt, max - c.v));
+  c.x += Math.sin(c.yaw) * c.v * dt; c.z += Math.cos(c.yaw) * c.v * dt;
+
+  // autoværn: man kan ikke køre langt væk fra banen
+  let n = nearest(c.x, c.z);
+  if (n.d > HALF + 3) {
+    const p = TRACK[n.i], k = (HALF + 3) / n.d;
+    c.x = p.x + (c.x - p.x) * k; c.z = p.z + (c.z - p.z) * k; c.v *= 1 - dt * 2;
+  }
+  // omgange: tæl kun, når man følger banen
+  let step = n.i - c.idx;
+  if (step > N / 2) step -= N; if (step < -N / 2) step += N;
+  if (Math.abs(step) < 25) {
+    if (c.idx + step >= N) { c.lap++; lapDone(c); }
+    else if (c.idx + step < 0) c.lap--;
+    c.idx = n.i;
+  }
+  for (const b of BOOSTS) if (Math.hypot(b.x - c.x, b.z - c.z) < 2.2 && c.boost <= 0) {
+    c.boost = 1.2; if (c.human !== null) { tone(500, .1); tone(750, .1, .08); tone(1000, .2, .16); }
+  }
+}
+
+function lapDone(c) {
+  if (c.lap === LAPS && !c.done) {
+    c.done = ++finishers;
+    if (c.human !== null) { say(c.name + " er i mål!", 2.5); jingle([523, 659, 784, 1047, 784, 1047]); }
+  } else if (c.human !== null && c.lap > 0 && c.lap < LAPS && !c.done) {
+    say(c.lap === LAPS - 1 ? "Sidste omgang!" : "Omgang " + (c.lap + 1)); jingle([659, 880]);
+  }
+}
+
+function updateBombs(dt) {
+  for (const b of bombs) {
+    b.t += dt; b.vy -= 20 * dt;
+    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+    const direct = cars.some(c => c !== b.owner && !c.done && b.y < 2.5 && Math.hypot(c.x - b.x, c.z - b.z) < 1.6);
+    if (b.y > .3 && !direct && b.t < 2) continue;
+    b.dead = true; boom(b.x, Math.max(b.y, .3), b.z);
+    for (const c of cars) {
+      if (c === b.owner || c.done || c.safe > 0 || Math.hypot(c.x - b.x, c.z - b.z) > 3) continue;
+      c.spin = 1.3; c.safe = 3.5; c.v *= .3;
+      b.owner.hits++;
+      if (b.owner.human !== null) { say("BUM! " + b.owner.name + " ramte " + c.name); jingle([660, 990]); }
+    }
+  }
+  bombs = bombs.filter(b => !b.dead);
+}
+
+function update(dt) {
+  time += dt; bannerT -= dt;
+  for (const p of sparks) { p.t -= dt; p.vy -= 14 * dt; p.x += p.vx * dt; p.y = Math.max(.1, p.y + p.vy * dt); p.z += p.vz * dt; }
+  sparks = sparks.filter(p => p.t > 0);
+  if (countdown > 0) {
+    const before = Math.ceil(countdown - .6);
+    countdown -= dt;
+    const now = Math.ceil(countdown - .6);
+    if (now !== before) { if (now > 0) tone(440, .25); else { tone(880, .5); say("KØR!", 1); } }
+    if (countdown > .6) return;
+    countdown = 0;
+  }
+  cars.forEach(c => updateCar(c, dt));
+  // biler skubber til hinanden
+  for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
+    const a = cars[i], b = cars[j], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d < 2 && d > .001) { const k = (2 - d) / d / 2; a.x -= dx * k; a.z -= dz * k; b.x += dx * k; b.z += dz * k; }
+  }
+  updateBombs(dt);
+  if (players.every(p => p.done) && (endT += dt) > 2.5) finish();
+}
+
+function finish() {
+  state = "menu";
+  const cat = cars[0];
+  $("title").textContent = cat.done === 1 ? "🏆 Katten vandt! 🏆" : "Godt kørt!";
+  $("msg").innerHTML = players.map(p => "<b>" + p.name + "</b>: nummer " + p.done + " i mål og ramte " + p.hits + " med bomber").join("<br>");
+  $("start").textContent = "Kør igen";
+  $("menu").classList.remove("hidden");
+}
+
+/* ================= tegning ================= */
+/* del af en bil: (side, op, frem) i bilens eget koordinatsystem */
+function part(a, shape, side, up, fwd, sx, sy, sz, col, yawAdd = 0, tilt = 0) {
+  const yaw = a.dyaw, s = Math.sin(yaw), c = Math.cos(yaw);
+  draw(shape, a.x + c * side + s * fwd, a.y + up, a.z - s * side + c * fwd, sx, sy, sz, col, yaw + yawAdd, tilt);
+}
+function drawCar(c) {
+  c.dyaw = c.yaw + (c.spin > 0 ? c.spin * 14 : 0);
+  part(c, BOX, 0, .65, 0, .85, .3, 1.35, c.col);
+  part(c, BOX, 0, .62, 1.45, .7, .2, .18, C.white);
+  part(c, BOX, 0, 1.05, .75, .7, .12, .45, c.col);
+  part(c, BOX, 0, 1.1, -1.2, .8, .3, .16, c.col);
+  for (const d of [-1, 1]) {
+    part(c, BOX, d * .45, .72, 1.63, .14, .1, .03, C.yellow);
+    for (const e of [-1, 1]) {
+      part(c, BOX, d * 1.05, .42, e * .9, .2, .42, .42, C.black);
+      part(c, BOX, d * 1.27, .42, e * .9, .02, .18, .18, C.grey);
+    }
+  }
+  if (c.kind === "cat") {
+    part(c, BOX, 0, 1.3, -.35, .4, .38, .3, C.orange);
+    part(c, BOX, 0, 2.05, -.35, .55, .45, .45, C.orange);
+    for (const d of [-1, 1]) {
+      part(c, CONE, d * .36, 2.48, -.35, .2, .42, .2, C.orange);
+      part(c, BOX, d * .22, 2.15, .12, .12, .13, .03, C.white);
+      part(c, BOX, d * .22, 2.14, .15, .05, .1, .03, C.black);
+      part(c, BOX, d * .5, 1.9, .12, .24, .018, .02, C.black);
+    }
+    part(c, BOX, 0, 1.92, .13, .08, .06, .04, C.pink);
+    for (let i = 0; i < 4; i++) part(c, BOX, Math.sin(time * 6 + i) * .08 * i, 1.3 + i * .25, -1.3 - i * .12, .1, .15, .1, C.orange);
+  } else {
+    part(c, BOX, 0, 1.3, -.35, .4, .38, .3, C.white);
+    part(c, BOX, 0, 2.0, -.35, .4, .38, .38, C.skin);
+    part(c, BOX, 0, 2.42, -.4, .44, .12, .44, [C.brown, C.yellow, C.black, C.grey, C.red][c.skin % 5]);
+    for (const d of [-1, 1]) part(c, BOX, d * .15, 2.08, .04, .06, .08, .02, C.black);
+    part(c, BOX, 0, 1.83, .04, .16, .035, .02, C.red);
+  }
+  // bombekanonen
+  part(c, BOX, .62, 1.3, .1, .14, .22, .14, C.grey);
+  part(c, BOX, .62, 1.62, .4, .24, .24, .6, C.black);
+  part(c, BOX, .62, 1.62, 1.02, .3, .3, .08, c.cool > 0 ? C.grey : C.red);
+  if (c.boost > 0) for (const d of [-1, 1]) part(c, SPHERE, d * .4, .65, -1.8 - Math.random() * .4, .22, .22, .5, Math.random() < .5 ? C.yellow : C.orange);
+}
+
+function scene() {
+  drawWorld();
+  cars.forEach(drawCar);
+  for (const b of bombs) {
+    draw(SPHERE, b.x, b.y, b.z, .45, .45, .45, C.black);
+    draw(SPHERE, b.x, b.y + .55, b.z, .13, .13, .13, Math.floor(time * 16) % 2 ? C.yellow : C.red);
+  }
+  for (const s of sparks) draw(BOX, s.x, s.y, s.z, .13, .13, .13, s.col, s.t * 9, s.t * 7);
+}
+
+function render() {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(devicePixelRatio || 1, 1.5);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const views = state === "menu" ? 1 : players.length;
+  gl.enable(gl.SCISSOR_TEST); bound = null;
+  for (let i = 0; i < views; i++) {
+    // katten (piletaster) har højre side, spiller 2 (WASD) venstre
+    const vw = Math.floor(cv.width / views), vx = (views === 2 ? 1 - i : 0) * vw;
+    gl.viewport(vx, 0, vw, cv.height); gl.scissor(vx, 0, vw, cv.height);
+    gl.clearColor(.56, .82, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    let eye, look;
+    if (state === "menu") { eye = [Math.sin(time * .1) * 55, 34, Math.cos(time * .1) * 55]; look = [0, 0, 0]; }
+    else {
+      const p = players[i], sx = Math.sin(p.yaw), cz = Math.cos(p.yaw);
+      eye = [p.x - sx * 8, 5.2, p.z - cz * 8]; look = [p.x + sx * 5, 1.2, p.z + cz * 5];
+    }
+    gl.uniformMatrix4fv(loc.vp, false, viewProj(eye, look, vw / cv.height));
+    gl.uniform3fv(loc.eye, eye);
+    scene();
+  }
+}
+
+const mapCtx = $("map").getContext("2d");
+function hud() {
+  const playing = state !== "menu";
+  $("split").classList.toggle("hidden", !(playing && players.length === 2));
+  $("map").classList.toggle("hidden", !playing);
+  $("banner").textContent = state === "pause" ? "Pause (tryk P)" : !playing ? "" :
+    countdown > .6 ? Math.ceil(countdown - .6) : bannerT > 0 ? banner : "";
+  for (let i = 0; i < 2; i++) {
+    const el = $("hud" + i), p = players[i];
+    if (!playing || !p) { el.innerHTML = ""; continue; }
+    el.style.left = (players.length === 2 ? 1 - i : 0) * 100 / players.length + "%"; el.style.width = 100 / players.length + "%";
+    const wrong = Math.cos(p.yaw - at(p.idx).yaw) < -.3 && !p.done;
+    el.innerHTML = '<div class="big">Nr. ' + (p.done || rank(p)) + " af " + cars.length + "</div>" + p.name + " · omgang " +
+      Math.max(1, Math.min(LAPS, p.lap + 1)) + " / " + LAPS + " · 💥 " + p.hits + (wrong ? '<div class="big">↩ Forkert vej!</div>' : "");
+  }
+  if (!playing) return;
+  const m = mapCtx, P = p => [85 + p.x * -1.45, 85 + p.z * -1.45];
+  m.clearRect(0, 0, 170, 170);
+  m.strokeStyle = "#fff"; m.lineWidth = 6; m.beginPath();
+  TRACK.forEach((p, i) => i ? m.lineTo(...P(p)) : m.moveTo(...P(p))); m.closePath(); m.stroke();
+  for (const c of cars) {
+    m.fillStyle = "rgb(" + c.col.map(v => v * 255 | 0).join() + ")";
+    m.beginPath(); m.arc(...P(c), c.human !== null ? 6 : 4, 0, 7); m.fill();
+  }
+}
+
+/* ================= menu og taster ================= */
+function choose(id, set) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    [...$(id).children].forEach(c => c.classList.toggle("on", c === b));
+    set(+b.dataset.v);
+  });
+}
+choose("players", v => numPlayers = v);
+choose("diff", v => diff = v);
+$("start").addEventListener("click", start);
+addEventListener("keydown", e => {
+  if (e.code === "KeyM") sound = !sound;
+  if (state === "menu") return;
+  e.preventDefault();
+  if (e.code === "KeyP") state = state === "pause" ? "play" : "pause";
+  else if (e.code === "Escape") {
+    state = "menu"; $("title").textContent = "🐱💣 Katteræs 🏎️"; $("start").textContent = "Kør!";
+    $("menu").classList.remove("hidden");
+  } else keys.add(e.code);
+});
+addEventListener("keyup", e => keys.delete(e.code));
+addEventListener("blur", () => { keys.clear(); if (state === "play") state = "pause"; });
+
+let last = 0;
+function frame(t) {
+  const dt = Math.max(0, Math.min((t - last) / 1000, .05)); last = t;
+  if (state === "play") update(dt); else if (state === "menu") time += dt;
+  render(); hud();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

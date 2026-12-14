@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ostejagten</title>
+<style>
+  html, body { margin:0; height:100%; background:#1b1530; color:#fff; font-family:"Segoe UI", sans-serif; }
+  body { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; overflow:hidden; }
+  #hud { display:flex; gap:28px; font-size:20px; font-weight:600; }
+  #wrap { position:relative; }
+  canvas { display:block; border-radius:12px; background:#241c42; }
+  #menu { position:fixed; inset:0; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:12px;
+          background:rgba(27,21,48,.93); text-align:center; padding:12px; overflow:auto; }
+  #menu.hidden { display:none; }
+  h1 { margin:0; font-size:44px; color:#ffd23f; }
+  p { margin:0; line-height:1.5; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  button { font:600 18px "Segoe UI", sans-serif; padding:10px 18px; border-radius:10px; border:2px solid #7d6bd1; background:#2f2557; color:#fff; cursor:pointer; }
+  button.on { background:#ffd23f; border-color:#ffd23f; color:#241c42; }
+  #start { font-size:24px; padding:12px 40px; background:#3fbf7f; border-color:#3fbf7f; }
+  small { opacity:.75; }
+</style>
+</head>
+<body>
+<div id="hud"><span id="score">Point: 0</span><span id="lives">Liv: -</span><span id="level">Bane: 1</span><span id="best">Rekord: 0</span></div>
+<div id="wrap">
+  <canvas id="c" width="760" height="600"></canvas>
+  <div id="menu">
+    <h1 id="title">🧀 Ostejagten</h1>
+    <p id="msg">Saml al osten, og pas på kattene!<br>De store gyldne oste gør kattene bange, så I kan jage dem.</p>
+    <div class="row" id="players">
+      <button data-v="1">1 spiller</button><button data-v="2" class="on">2 spillere (sammen)</button>
+    </div>
+    <div class="row" id="diff">
+      <button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button>
+    </div>
+    <p><b style="color:#6fd3ff">Blå mus:</b> piletasterne &nbsp; <b style="color:#ff8fc7">Lyserød mus:</b> W A S D</p>
+    <button id="start">Start!</button>
+    <small>Mellemrum = pause &nbsp;·&nbsp; M = lyd til/fra &nbsp;·&nbsp; Esc = menu</small>
+  </div>
+</div>
+<script>
+const T = 40, W = 19, H = 15;
+const MAZES = [
+ ["###################",
+  "#o.......#.......o#",
+  "#.##.###.#.###.##.#",
+  "#.................#",
+  "#.##.#.#####.#.##.#",
+  "#....#...#...#....#",
+  "####.### # ###.####",
+  "#....#       #....#",
+  "#.##.# ##### #.##.#",
+  "#.................#",
+  "#.##.###.#.###.##.#",
+  "#o.#...........#.o#",
+  "##.#.#.#####.#.#.##",
+  "#....#...#...#....#",
+  "###################"],
+ ["###################",
+  "#.................#",
+  "#o###.##.#.##.###o#",
+  "#.#......#......#.#",
+  "#.#.####.#.####.#.#",
+  "#.................#",
+  "#.###.#     #.###.#",
+  "#.....#     #.....#",
+  "#.###.#     #.###.#",
+  "#.................#",
+  "#.#.##.#####.##.#.#",
+  "#.#....#...#....#.#",
+  "#o####...#...####o#",
+  "#.................#",
+  "###################"],
+ ["###################",
+  "#o...#.......#...o#",
+  "#.##.#.#####.#.##.#",
+  "#.#.............#.#",
+  "#.#.##.##.##.##.#.#",
+  "#......#...#......#",
+  "###.##.#   #.##.###",
+  "#...#.       .#...#",
+  "#.#.#.#######.#.#.#",
+  "#.#.............#.#",
+  "#.#####.#.#.#####.#",
+  "#.......#.#.......#",
+  "#.###.###.###.###.#",
+  "#o...............o#",
+  "###################"]
+];
+const WALLS = ["#5b47b8", "#2f8f83", "#b0527a"];
+const DIFF = [
+  {lives:6, cats:2, cat:2.4, smart:.30, fright:10},
+  {lives:4, cats:3, cat:3.2, smart:.55, fright:8},
+  {lives:3, cats:4, cat:3.9, smart:.80, fright:6}
+];
+const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+const CAT_COLORS = ["#ff9838", "#b9b9c9", "#d9774b", "#8fd16a"];
+const HOMES = [[9,7],[8,7],[10,7],[7,7]];
+const STARTS = [[9,11],[9,9]];
+const $ = id => document.getElementById(id);
+const cv = $("c"), g = cv.getContext("2d");
+
+let grid, mice = [], cats = [], crumbs = 0, score = 0, lives = 0, level = 1;
+let players = 2, diff = 0, state = "menu", ready = 0, fright = 0, chain = 0, time = 0, sound = true, pops = [];
+let best = 0;
+try { best = +localStorage.getItem("ostejagten") || 0; } catch (e) {}
+
+/* ---------- lyd ---------- */
+let ac;
+function tone(freq, dur, delay = 0, type = "triangle", vol = .12) {
+  if (!sound || !ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
+  o.type = type; o.frequency.value = freq;
+  a.gain.setValueAtTime(vol, t); a.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+const jingle = notes => notes.forEach((f, i) => tone(f, .18, i * .11));
+
+/* ---------- bane og figurer ---------- */
+const open = (x, y) => y >= 0 && y < H && x >= 0 && x < W && grid[y][x] !== "#";
+
+function actor(x, y, extra) { return Object.assign({x, y, sx:x, sy:y, dx:0, dy:0, p:0}, extra); }
+const pos = a => [a.x + a.dx * a.p, a.y + a.dy * a.p];
+function home(a) { a.x = a.sx; a.y = a.sy; a.dx = a.dy = a.p = 0; }
+
+function loadLevel() {
+  grid = MAZES[(level - 1) % MAZES.length].map(r => r.split(""));
+  crumbs = 0;
+  for (const row of grid) for (const c of row) if (c === "." || c === "o") crumbs++;
+  for (const [x, y] of STARTS) { if (grid[y][x] === ".") { grid[y][x] = " "; crumbs--; } }
+  resetActors();
+}
+
+function resetActors() {
+  mice = [];
+  for (let i = 0; i < players; i++) {
+    const [x, y] = STARTS[i];
+    mice.push(actor(x, y, {color: i ? "#ff8fc7" : "#6fd3ff", want:null, safe:2, face:0}));
+  }
+  cats = [];
+  for (let i = 0; i < DIFF[diff].cats; i++) {
+    const [x, y] = HOMES[i];
+    cats.push(actor(x, y, {color:CAT_COLORS[i], wait:1 + i * 2.5, scared:false}));
+  }
+  fright = 0; ready = 2;
+}
+
+/* Fælles bevægelse felt for felt. choose() bestemmer retningen midt i et felt. */
+function move(a, speed, dt, choose, arrive) {
+  let step = speed * dt;
+  while (step > 0) {
+    if (a.p === 0) {
+      choose(a);
+      if ((!a.dx && !a.dy) || !open(a.x + a.dx, a.y + a.dy)) { a.dx = a.dy = 0; return; }
+    }
+    const d = Math.min(step, 1 - a.p);
+    a.p += d; step -= d;
+    if (a.p >= 1 - 1e-9) { a.x += a.dx; a.y += a.dy; a.p = 0; if (arrive) arrive(a); }
+  }
+}
+
+function steerMouse(m) {
+  const can = d => d && open(m.x + d[0], m.y + d[1]);
+  // prev husker et tryk, der blev overhalet af det næste (to hurtige sving efter hinanden)
+  const ahead = m.want && m.want[0] === m.dx && m.want[1] === m.dy;
+  const d = m.prevT > 0 && can(m.prev) && (ahead || !can(m.want)) ? m.prev : (can(m.want) ? m.want : null);
+  if (d) { [m.dx, m.dy] = d; m.prev = null; }
+}
+
+function eat(m) {
+  const c = grid[m.y][m.x];
+  if (c !== "." && c !== "o") return;
+  grid[m.y][m.x] = " "; crumbs--;
+  if (c === ".") { score += 10; tone(500 + (crumbs % 2) * 180, .06, 0, "square", .04); }
+  else {
+    score += 50; fright = DIFF[diff].fright; chain = 0;
+    cats.forEach(k => k.scared = true);
+    jingle([392, 523, 659, 784]);
+  }
+}
+
+/* Afstand i felter fra alle punkter til de givne mål */
+function distances(targets) {
+  const d = grid.map(r => r.map(() => Infinity)), q = [];
+  for (const [x, y] of targets) { d[y][x] = 0; q.push([x, y]); }
+  for (let i = 0; i < q.length; i++) {
+    const [x, y] = q[i];
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (open(nx, ny) && d[ny][nx] === Infinity) { d[ny][nx] = d[y][x] + 1; q.push([nx, ny]); }
+    }
+  }
+  return d;
+}
+
+function steerCat(k) {
+  let opts = DIRS.filter(([dx, dy]) => open(k.x + dx, k.y + dy));
+  const fwd = opts.filter(([dx, dy]) => !(dx === -k.dx && dy === -k.dy));
+  if (fwd.length) opts = fwd;
+  let pick = opts[Math.random() * opts.length | 0];
+  const smart = k.scared ? .7 : DIFF[diff].smart;
+  if (Math.random() < smart) {
+    const d = distances(mice.map(m => [m.x, m.y]));
+    const val = ([dx, dy]) => d[k.y + dy][k.x + dx] * (k.scared ? -1 : 1);
+    pick = opts.reduce((a, b) => val(b) < val(a) ? b : a);
+  }
+  [k.dx, k.dy] = pick;
+}
+
+function update(dt) {
+  time += dt;
+  pops = pops.filter(p => (p.t -= dt) > 0);
+  if (ready > 0) { ready -= dt; return; }
+  if (fright > 0 && (fright -= dt) <= 0) cats.forEach(k => k.scared = false);
+
+  for (const m of mice) {
+    m.safe = Math.max(0, m.safe - dt);
+    m.prevT -= dt;
+    // trykket lige efter et hjørne? så sving alligevel
+    if (m.fresh && m.want && m.p > 0 && m.p <= .4 && m.want[0] * m.dx + m.want[1] * m.dy === 0 &&
+        open(m.x + m.want[0], m.y + m.want[1])) {
+      [m.dx, m.dy] = m.want; m.prev = null;
+    }
+    m.fresh = false;
+    // vend om med det samme, også midt mellem to felter
+    if (m.want && m.p > 0 && m.want[0] === -m.dx && m.want[1] === -m.dy) {
+      m.x += m.dx; m.y += m.dy; [m.dx, m.dy] = m.want; m.p = 1 - m.p;
+    }
+    move(m, 4.6, dt, steerMouse, eat);
+    if (m.dx || m.dy) m.face = Math.atan2(m.dy, m.dx);
+  }
+
+  const faster = Math.min(level - 1, 6) * .15;
+  for (const k of cats) {
+    if (k.wait > 0) { k.wait -= dt; continue; }
+    move(k, (DIFF[diff].cat + faster) * (k.scared ? .6 : 1), dt, steerCat);
+  }
+
+  for (const m of mice) for (const k of cats) {
+    const [ax, ay] = pos(m), [bx, by] = pos(k);
+    if (Math.hypot(ax - bx, ay - by) > .7) continue;
+    if (k.scared) {
+      const pts = 200 * 2 ** chain++;
+      score += pts; pops.push({x:bx, y:by, text:"+" + pts, t:1});
+      home(k); k.scared = false; k.wait = 3;
+      jingle([660, 880, 1100]);
+    } else if (m.safe <= 0 && k.wait <= 0) {
+      lives--; pops.push({x:ax, y:ay, text:"Av!", t:1.2});
+      home(m); m.want = m.prev = null; m.safe = 3;
+      jingle([440, 330, 220]);
+      if (lives <= 0) return finish();
+    }
+  }
+
+  if (crumbs <= 0) {
+    score += 500; level++;
+    jingle([523, 659, 784, 1047, 784, 1047]);
+    loadLevel();
+    ready = 3;
+  }
+  saveBest();
+}
+
+function saveBest() {
+  if (score > best) { best = score; try { localStorage.setItem("ostejagten", best); } catch (e) {} }
+}
+
+function finish() {
+  saveBest(); state = "menu"; hud();
+  $("title").textContent = "Godt kæmpet!";
+  $("msg").innerHTML = "I fik <b>" + score + "</b> point og nåede til bane " + level + ".";
+  $("start").textContent = "Spil igen";
+  $("menu").classList.remove("hidden");
+}
+
+/* ---------- tegning ---------- */
+function circle(x, y, r, color) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+function tri(a, b, c, color) { g.fillStyle = color; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...c); g.fill(); }
+
+function drawMouse(m) {
+  if (m.safe > 0 && ready <= 0 && Math.floor(time * 8) % 2) return;
+  const [x, y] = pos(m);
+  g.save(); g.translate(x * T + T / 2, y * T + T / 2); g.rotate(m.face);
+  g.strokeStyle = m.color; g.lineWidth = 3; g.beginPath();
+  g.moveTo(-11, 0); g.quadraticCurveTo(-18, Math.sin(time * 12) * 8, -23, 0); g.stroke();
+  circle(-2, -10, 7, m.color); circle(-2, 10, 7, m.color);
+  circle(-2, -10, 3.5, "#ffd9ea"); circle(-2, 10, 3.5, "#ffd9ea");
+  g.fillStyle = m.color; g.beginPath(); g.ellipse(0, 0, 14, 11, 0, 0, Math.PI * 2); g.fill();
+  tri([8, -8], [19, 0], [8, 8], m.color);
+  circle(7, -4, 2.3, "#111"); circle(7, 4, 2.3, "#111"); circle(18, 0, 2.5, "#ff5d7a");
+  g.restore();
+}
+
+function drawCat(k) {
+  const [x, y] = pos(k), cx = x * T + T / 2, cy = y * T + T / 2;
+  const blink = fright < 2 && Math.floor(time * 6) % 2;
+  const col = k.scared ? (blink ? "#ffffff" : "#4a6cff") : k.color;
+  tri([cx - 15, cy - 2], [cx - 13, cy - 18], [cx - 2, cy - 11], col);
+  tri([cx + 15, cy - 2], [cx + 13, cy - 18], [cx + 2, cy - 11], col);
+  circle(cx, cy + 1, 15, col);
+  circle(cx - 6, cy - 3, 4, "#fff"); circle(cx + 6, cy - 3, 4, "#fff");
+  circle(cx - 6 + k.dx * 1.5, cy - 3 + k.dy * 1.5, 2, "#111");
+  circle(cx + 6 + k.dx * 1.5, cy - 3 + k.dy * 1.5, 2, "#111");
+  tri([cx - 3, cy + 3], [cx + 3, cy + 3], [cx, cy + 7], "#ff5d7a");
+  g.strokeStyle = "#241c42"; g.lineWidth = 1.2; g.beginPath();
+  for (const s of [-1, 1]) {
+    g.moveTo(cx + s * 5, cy + 6); g.lineTo(cx + s * 17, cy + 4);
+    g.moveTo(cx + s * 5, cy + 8); g.lineTo(cx + s * 16, cy + 11);
+  }
+  g.stroke();
+}
+
+function draw() {
+  g.clearRect(0, 0, cv.width, cv.height);
+  const wall = WALLS[(level - 1) % WALLS.length];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = grid[y][x], px = x * T, py = y * T;
+    if (c === "#") { g.fillStyle = wall; g.beginPath(); g.roundRect(px + 2, py + 2, T - 4, T - 4, 9); g.fill(); }
+    else if (c === ".") { g.fillStyle = "#ffd23f"; g.fillRect(px + 17, py + 17, 6, 6); }
+    else if (c === "o") {
+      const s = 1 + Math.sin(time * 5) * .12;
+      g.save(); g.translate(px + 20, py + 20); g.scale(s, s);
+      tri([-13, 8], [13, -10], [13, 8], "#ffd23f");
+      circle(6, 1, 2.5, "#c99a12"); circle(-2, 4, 2, "#c99a12"); circle(9, -5, 1.5, "#c99a12");
+      g.restore();
+    }
+  }
+  cats.forEach(drawCat);
+  mice.forEach(drawMouse);
+
+  g.textAlign = "center"; g.textBaseline = "middle"; g.font = "bold 20px Segoe UI";
+  for (const p of pops) { g.fillStyle = "#fff"; g.fillText(p.text, p.x * T + 20, p.y * T + 20 - (1 - p.t) * 24); }
+  const banner = state === "pause" ? "Pause" : (state === "play" && ready > 0 ? "Klar … (bane " + level + ")" : "");
+  if (banner) {
+    g.font = "bold 36px Segoe UI";
+    g.fillStyle = "rgba(20,15,40,.85)"; g.fillRect(230, 265, 300, 66);
+    g.fillStyle = "#ffd23f"; g.fillText(banner, 380, 298, 290);
+  }
+}
+
+function hud() {
+  $("score").textContent = "Point: " + score;
+  $("lives").textContent = "Liv: " + (lives > 0 ? "❤".repeat(lives) : "-");
+  $("level").textContent = "Bane: " + level;
+  $("best").textContent = "Rekord: " + best;
+}
+
+/* ---------- styring ---------- */
+function choose(id, set) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    [...$(id).children].forEach(c => c.classList.toggle("on", c === b));
+    set(+b.dataset.v);
+  });
+}
+choose("players", v => players = v);
+choose("diff", v => diff = v);
+
+function start() {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  ac.resume();
+  score = 0; level = 1; lives = DIFF[diff].lives; pops = [];
+  loadLevel(); state = "play";
+  $("menu").classList.add("hidden");
+  $("start").blur();
+  jingle([523, 659, 784, 1047]);
+}
+$("start").addEventListener("click", start);
+
+const KEYS = {
+  ArrowRight:[0,0], ArrowLeft:[0,1], ArrowDown:[0,2], ArrowUp:[0,3],
+  KeyD:[1,0], KeyA:[1,1], KeyS:[1,2], KeyW:[1,3]
+};
+addEventListener("keydown", e => {
+  if (e.code === "KeyM") sound = !sound;
+  if (state === "menu") return;
+  if (KEYS[e.code]) {
+    e.preventDefault();
+    const [who, dir] = KEYS[e.code];
+    // med én spiller virker både piletaster og WASD
+    const m = mice[players === 1 ? 0 : who];
+    if (m.want !== DIRS[dir]) {
+      const pending = m.want && (m.want[0] !== m.dx || m.want[1] !== m.dy);
+      m.prev = pending ? m.want : null; m.prevT = .35;
+      m.want = DIRS[dir];
+      m.fresh = true;
+    }
+  } else if (e.code === "Space") {
+    e.preventDefault(); state = state === "pause" ? "play" : "pause";
+  } else if (e.code === "Escape") {
+    state = "menu";
+    $("title").textContent = "🧀 Ostejagten";
+    $("start").textContent = "Start!";
+    $("menu").classList.remove("hidden");
+  }
+});
+addEventListener("blur", () => { if (state === "play") state = "pause"; });
+
+function fit() {
+  const s = Math.min((innerWidth - 20) / 760, (innerHeight - 60) / 600);
+  cv.style.width = 760 * s + "px"; cv.style.height = 600 * s + "px";
+}
+addEventListener("resize", fit);
+
+let last = 0;
+function frame(t) {
+  const dt = Math.min((t - last) / 1000, .05); last = t;
+  if (state === "play") update(dt);
+  else if (state === "menu") time += dt;
+  draw(); hud();
+  requestAnimationFrame(frame);
+}
+loadLevel(); fit(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

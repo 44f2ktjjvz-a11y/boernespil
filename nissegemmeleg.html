@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nisse-gemmeleg</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#ffd6f0; font-family:"Segoe UI", sans-serif; color:#fff; }
+  canvas { display:block; width:100%; height:100%; }
+  .hud { position:fixed; top:0; bottom:0; pointer-events:none; text-align:center; text-shadow:0 2px 4px #4a1550, 0 0 2px #4a1550; font-weight:700; }
+  .hud .info { margin-top:52px; font-size:19px; }
+  .hud .status { font-size:24px; margin-top:4px; }
+  .hud .arrow { position:absolute; bottom:14px; left:50%; width:240px; margin-left:-120px; font-size:16px; }
+  .hud .arrow span { display:inline-block; font-size:40px; color:#ffe14d; }
+  #top { position:fixed; top:8px; left:0; right:0; text-align:center; font-size:24px; font-weight:800; pointer-events:none; text-shadow:0 2px 4px #4a1550, 0 0 2px #4a1550; }
+  #banner { position:fixed; left:0; right:0; top:38%; text-align:center; font-size:40px; font-weight:800; pointer-events:none; text-shadow:0 3px 8px #4a1550, 0 0 3px #4a1550; }
+  #split { position:fixed; top:0; bottom:0; left:50%; width:6px; margin-left:-3px; background:#fff; }
+  #menu { position:fixed; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:12px;
+          background:rgba(74,21,80,.85); text-align:center; padding:14px; overflow:auto; }
+  .hidden { display:none !important; }
+  h1 { margin:0; font-size:48px; color:#ffe14d; }
+  p { margin:0; line-height:1.5; max-width:640px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  button { font:700 18px "Segoe UI", sans-serif; padding:10px 20px; border-radius:12px; border:3px solid #ff9ad5; background:#7a2b82; color:#fff; cursor:pointer; }
+  button.on { background:#ffe14d; border-color:#ffe14d; color:#4a1550; }
+  #start { font-size:26px; padding:12px 44px; background:#2fbf71; border-color:#2fbf71; }
+  table { border-collapse:collapse; }
+  td { padding:2px 14px; text-align:left; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="split" class="hidden"></div>
+<div class="hud" id="hud0"></div>
+<div class="hud" id="hud1"></div>
+<div id="top"></div>
+<div id="banner"></div>
+<div id="menu">
+  <h1 id="title">🍭 Nisse-gemmeleg 🍬</h1>
+  <p id="msg">Saml kattegodbidder i slikverdenen, og gem jer for kattene!<br>Bliver du ramt af et bolsje, bliver du selv til en kat, der skal finde nisser.<br>Hop på de runde vingummier, så flyver du højt op.</p>
+  <div class="row" id="players"><button data-v="1">1 spiller</button><button data-v="2" class="on">2 spillere</button></div>
+  <div class="row" id="diff"><button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button></div>
+  <table>
+    <tr><td></td><td style="color:#8fdcff">Blå nisse</td><td style="color:#ff9a9a">Rød nisse</td></tr>
+    <tr><td>Gå og drej</td><td>Piletaster</td><td>W A S D</td></tr>
+    <tr><td>Hop</td><td>Enter</td><td>Mellemrum</td></tr>
+    <tr><td>Skyd (som kat)</td><td>Højre Shift</td><td>E</td></tr>
+  </table>
+  <button id="start">Start!</button>
+  <small>P = pause · M = lyd til/fra · Esc = menu</small>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("c");
+const gl = cv.getContext("webgl", {antialias:true});
+
+/* ================= lille 3D-motor ================= */
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
+  attribute vec3 p, n; uniform mat4 vp, m; uniform vec3 s2, eye; varying float light, fog;
+  void main() {
+    vec4 w = m * vec4(p, 1.0);
+    vec3 nn = normalize(mat3(m[0].xyz, m[1].xyz, m[2].xyz) * (n / s2));
+    light = 0.62 + 0.45 * max(dot(nn, normalize(vec3(0.4, 1.0, 0.3))), 0.0);
+    fog = clamp((distance(w.xyz, eye) - 22.0) / 34.0, 0.0, 1.0);
+    gl_Position = vp * w;
+  }`));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+  precision mediump float; uniform vec3 color; varying float light, fog;
+  void main() { gl_FragColor = vec4(mix(color * light, vec3(1.0, 0.84, 0.94), fog), 1.0); }`));
+gl.linkProgram(prog); gl.useProgram(prog);
+const loc = {p:gl.getAttribLocation(prog, "p"), n:gl.getAttribLocation(prog, "n")};
+for (const u of ["vp", "m", "s2", "eye", "color"]) loc[u] = gl.getUniformLocation(prog, u);
+gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.n);
+gl.enable(gl.DEPTH_TEST);
+
+function mesh(verts, idx) {
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return {vb, ib, len:idx.length};
+}
+/* flade lavet af et gitter: f(u,v) giver [x,y,z,nx,ny,nz] */
+function surface(nu, nv, f) {
+  const v = [], ix = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) v.push(...f(i / nu, j / nv));
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * (nu + 1) + i, b = a + nu + 1;
+    ix.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  return mesh(v, ix);
+}
+const TAU = Math.PI * 2;
+const SPHERE = surface(18, 12, (u, v) => { const a = u * TAU, b = v * Math.PI, x = Math.sin(b) * Math.cos(a), y = Math.cos(b), z = Math.sin(b) * Math.sin(a); return [x, y, z, x, y, z]; });
+const CYL = surface(18, 3, (u, v) => {   // radius 1, fra y=0 til y=1, med låg
+  const a = u * TAU, c = Math.cos(a), s = Math.sin(a);
+  const k = Math.round(v * 3);
+  if (k === 0) return [0, 1, 0, 0, 1, 0];
+  if (k === 1) return [c, 1, s, 0, 1, 0];
+  if (k === 2) return [c, 1, s, c, 0, s];
+  return [c, 0, s, c, 0, s];
+});
+const CONE = surface(18, 1, (u, v) => { const a = u * TAU, c = Math.cos(a), s = Math.sin(a); return v === 0 ? [0, 1, 0, c * .7, .7, s * .7] : [c, 0, s, c * .7, .7, s * .7]; });
+const TORUS = surface(22, 10, (u, v) => { const a = u * TAU, b = v * TAU, r = 1 + .42 * Math.cos(b); return [r * Math.cos(a), .42 * Math.sin(b), r * Math.sin(a), Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)]; });
+const BOX = (() => {
+  const v = [], ix = [];
+  const faces = [[[1,0,0],[0,1,0],[0,0,1]], [[-1,0,0],[0,1,0],[0,0,1]], [[0,1,0],[1,0,0],[0,0,1]], [[0,-1,0],[1,0,0],[0,0,1]], [[0,0,1],[1,0,0],[0,1,0]], [[0,0,-1],[1,0,0],[0,1,0]]];
+  faces.forEach(([n, a, b], f) => {
+    for (const [s, t] of [[-1,-1],[1,-1],[1,1],[-1,1]]) v.push(n[0] + a[0]*s + b[0]*t, n[1] + a[1]*s + b[1]*t, n[2] + a[2]*s + b[2]*t, ...n);
+    const o = f * 4; ix.push(o, o+1, o+2, o, o+2, o+3);
+  });
+  return mesh(v, ix);
+})();
+
+const M = new Float32Array(16);
+let bound = null;
+/* tegn en form: position, størrelse, farve, drejning (y) og vip (x) */
+function draw(shape, x, y, z, sx, sy, sz, color, yaw = 0, tilt = 0) {
+  if (bound !== shape) {
+    bound = shape;
+    gl.bindBuffer(gl.ARRAY_BUFFER, shape.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.ib);
+    gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 24, 12);
+  }
+  const c = Math.cos(yaw), s = Math.sin(yaw), ct = Math.cos(tilt), st = Math.sin(tilt);
+  M[0] = c * sx;       M[1] = 0;        M[2] = -s * sx;      M[3] = 0;
+  M[4] = s * st * sy;  M[5] = ct * sy;  M[6] = c * st * sy;  M[7] = 0;
+  M[8] = s * ct * sz;  M[9] = -st * sz; M[10] = c * ct * sz; M[11] = 0;
+  M[12] = x;           M[13] = y;       M[14] = z;           M[15] = 1;
+  gl.uniformMatrix4fv(loc.m, false, M);
+  gl.uniform3f(loc.s2, sx * sx, sy * sy, sz * sz);
+  gl.uniform3fv(loc.color, color);
+  gl.drawElements(gl.TRIANGLES, shape.len, gl.UNSIGNED_SHORT, 0);
+}
+function viewProj(eye, at, aspect) {
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const z = norm(sub(eye, at)), x = norm(cross([0,1,0], z)), y = cross(z, x);
+  // lodret synsfelt udvides på smalle skærme (delt skærm)
+  const fy = 1 / Math.tan((aspect < 1 ? 1.25 : 1.05) / 2), fx = fy / aspect, near = .2, far = 120;
+  const A = (far + near) / (near - far), B = 2 * far * near / (near - far);
+  const V = [[...x, -dot(x, eye)], [...y, -dot(y, eye)], [...z, -dot(z, eye)], [0,0,0,1]];
+  const P = [[fx,0,0,0], [0,fy,0,0], [0,0,A,B], [0,0,-1,0]];
+  const out = new Float32Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) out[c * 4 + r] = P[r][0]*V[0][c] + P[r][1]*V[1][c] + P[r][2]*V[2][c] + P[r][3]*V[3][c];
+  return out;
+}
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+
+/* ================= lyd ================= */
+let ac, sound = true;
+function tone(freq, dur, delay = 0, type = "triangle", vol = .12) {
+  if (!sound || !ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
+  o.type = type; o.frequency.value = freq;
+  a.gain.setValueAtTime(vol, t); a.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+const jingle = n => n.forEach((f, i) => tone(f, .18, i * .1));
+
+/* ================= slikverdenen ================= */
+const SIZE = 24;               // banen går fra -24 til 24
+const CANDY = ["#ff4f9a", "#ffb02e", "#ffe14d", "#6ee05a", "#3fd6e0", "#7b8cff", "#c86bff", "#ff5b5b"].map(hex);
+const WHITE = hex("#ffffff"), CHOC = hex("#8a4b2a"), CHOC2 = hex("#a9653c"), BLACK = hex("#23122b"), SKIN = hex("#ffd2b0"), PINK = hex("#ff8fc7");
+let solids = [], deco = [];
+
+/* fast tilfældighed, så banen ser ens ud hver gang på samme level */
+function rng(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+
+function buildWorld(level) {
+  const r = rng(level * 977 + 13);
+  solids = []; deco = [];
+  const kinds = ["gummy", "choc", "lolly", "donut", "gummy", "choc", "cane", "cake", "bear", "gummy"];
+  let k = 0;
+  for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
+    if (Math.abs(gx) + Math.abs(gz) === 0) continue;
+    const x = gx * 6.4 + (r() - .5) * 2.4, z = gz * 6.4 + (r() - .5) * 2.4;
+    const kind = kinds[(k++ + level * 3) % kinds.length], col = CANDY[r() * CANDY.length | 0], col2 = CANDY[r() * CANDY.length | 0];
+    const s = {kind, x, z, col, col2, yaw:r() * TAU};
+    if (kind === "choc") { const wide = r() < .5; Object.assign(s, {hx:wide ? 1.9 : .7, hz:wide ? .7 : 1.9, h:r() < .5 ? 1.9 : 2.5}); }
+    else if (kind === "gummy") Object.assign(s, {r:1.15, h:1.0, bounce:true});
+    else if (kind === "cake") Object.assign(s, {r:1.5, h:1.7});
+    else if (kind === "donut") Object.assign(s, {r:1.5, h:1.7});
+    else if (kind === "bear") Object.assign(s, {r:1.0, h:2.6});
+    else if (kind === "lolly") Object.assign(s, {r:.55, h:4});
+    else Object.assign(s, {r:.45, h:3.6});
+    solids.push(s);
+  }
+  for (let i = 0; i < 260; i++) deco.push({x:(r() - .5) * 46, z:(r() - .5) * 46, col:CANDY[r() * CANDY.length | 0], yaw:r() * TAU});
+}
+
+function drawSolid(s) {
+  const {x, z, col, col2, yaw, h} = s;
+  switch (s.kind) {
+    case "gummy":
+      draw(SPHERE, x, 0, z, 1.2, 1.02, 1.2, col);
+      for (let i = 0; i < 7; i++) { const a = i * .9 + yaw; draw(SPHERE, x + Math.cos(a) * .7, .82, z + Math.sin(a) * .7, .08, .08, .08, WHITE); }
+      break;
+    case "choc":
+      draw(BOX, x, h / 2 - .06, z, s.hx, h / 2 - .06, s.hz, CHOC);
+      for (let i = -1; i <= 1; i++) draw(BOX, x + (s.hx > 1 ? i * 1.2 : 0), h - .08, z + (s.hz > 1 ? i * 1.2 : 0), .48, .08, .48, CHOC2);
+      draw(BOX, x, h * .45, z, s.hx + .04, .3, s.hz + .04, col);
+      break;
+    case "cake":
+      draw(CYL, x, 0, z, 1.5, 1.0, 1.5, col);
+      draw(CYL, x, 1.0, z, 1.55, .25, 1.55, WHITE);
+      draw(CYL, x, 1.25, z, 1.05, .45, 1.05, col2);
+      for (let i = 0; i < 6; i++) { const a = i * TAU / 6; draw(SPHERE, x + Math.cos(a) * 1.25, 1.35, z + Math.sin(a) * 1.25, .17, .17, .17, CANDY[7]); }
+      break;
+    case "donut":
+      draw(TORUS, x, 1.42, z, 1.05, 1.05, 1.05, hex("#e8b06a"), yaw, Math.PI / 2);
+      draw(TORUS, x, 1.42, z, 1.05, 1.2, 1.05, col, yaw, Math.PI / 2);
+      break;
+    case "bear":
+      draw(SPHERE, x, .95, z, .85, 1.0, .7, col, yaw);
+      draw(SPHERE, x, 2.1, z, .62, .58, .55, col, yaw);
+      for (const d of [-1, 1]) {
+        const dx = Math.cos(yaw) * d, dz = -Math.sin(yaw) * d;
+        draw(SPHERE, x + dx * .45, 2.6, z + dz * .45, .22, .22, .2, col);
+        draw(SPHERE, x + dx * .55, .3, z + dz * .55, .36, .32, .36, col);
+        draw(SPHERE, x + dx * .2 + Math.sin(yaw) * .5, 2.2, z + dz * .2 + Math.cos(yaw) * .5, .08, .09, .08, BLACK);
+      }
+      break;
+    case "lolly":
+      draw(CYL, x, 0, z, .14, 2.8, .14, WHITE);
+      draw(CYL, x - Math.sin(yaw) * .25, 3.6, z - Math.cos(yaw) * .25, 1.3, .5, 1.3, col, yaw, Math.PI / 2);
+      draw(TORUS, x, 3.6, z, .62, .7, .62, WHITE, yaw, Math.PI / 2);
+      draw(SPHERE, x, 3.6, z, .3, .3, .42, col2, yaw);
+      draw(SPHERE, x, 0, z, .6, .35, .6, col);
+      break;
+    default:
+      for (let i = 0; i < 8; i++) draw(CYL, x, i * .42, z, .42, .42, .42, i % 2 ? WHITE : CANDY[7]);
+      draw(SPHERE, x, 3.45, z, .5, .5, .5, CANDY[7]);
+  }
+}
+
+function drawWorld(t) {
+  draw(BOX, 0, -.5, 0, SIZE + 1, .5, SIZE + 1, hex("#a8f0c0"));
+  for (let i = 0; i < 6; i++) draw(CYL, 0, .002 + i * .001, 0, 3.4 - i * .5, .004, 3.4 - i * .5, i % 2 ? WHITE : PINK);
+  for (const d of deco) draw(BOX, d.x, .02, d.z, .16, .02, .05, d.col, d.yaw);
+  for (let i = -SIZE; i <= SIZE; i += 3) {       // hegn af kæmpebolsjer
+    const c = CANDY[(i + SIZE) / 3 % CANDY.length];
+    for (const [x, z] of [[i, -SIZE - .6], [i, SIZE + .6], [-SIZE - .6, i], [SIZE + .6, i]]) {
+      draw(CYL, x, 0, z, .25, 1.4, .25, WHITE); draw(SPHERE, x, 1.9, z, .9, .9, .9, c);
+    }
+  }
+  for (let i = 0; i < 8; i++) {                   // skumfidus-skyer
+    const a = i * TAU / 8 + t * .02;
+    for (const [dx, s] of [[0, 2.2], [2, 1.5], [-2, 1.4]]) draw(SPHERE, Math.cos(a) * 34 + dx, 11 + (i % 3), Math.sin(a) * 34, s, s * .7, s, WHITE);
+  }
+  for (const s of solids) drawSolid(s);
+}
+
+/* ================= geometri ================= */
+/* går linjen fra a til b gennem noget slik, der er højere end minH? */
+function blocked(ax, az, bx, bz, minH) {
+  const dx = bx - ax, dz = bz - az;
+  for (const s of solids) {
+    if (s.h < minH) continue;
+    if (s.r) {
+      // gummibamser, kager osv. skjuler lidt bredere end deres kerne
+      const t = Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.z - az) * dz) / (dx * dx + dz * dz || 1)));
+      const rad = s.kind === "lolly" || s.kind === "cane" ? s.r + .35 : s.r;
+      if (Math.hypot(ax + dx * t - s.x, az + dz * t - s.z) < rad) return true;
+    } else {
+      let t0 = 0, t1 = 1, hit = true;
+      for (const [o, d, lo, hi] of [[ax, dx, s.x - s.hx, s.x + s.hx], [az, dz, s.z - s.hz, s.z + s.hz]]) {
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) hit = false; continue; }
+        const u = (lo - o) / d, v = (hi - o) / d;
+        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+      }
+      if (hit && t0 <= t1) return true;
+    }
+  }
+  return false;
+}
+/* er punktet oven på / inde i slikket? returnerer afstand ud til kanten */
+function inside(s, x, z, pad) {
+  return s.r ? Math.hypot(x - s.x, z - s.z) < s.r + pad : Math.abs(x - s.x) < s.hx + pad && Math.abs(z - s.z) < s.hz + pad;
+}
+function collide(a, rad) {
+  for (const s of solids) {
+    if (a.y >= s.h - .15 || !inside(s, a.x, a.z, rad)) continue;
+    if (s.r) {
+      const dx = a.x - s.x, dz = a.z - s.z, d = Math.hypot(dx, dz) || .001, k = (s.r + rad) / d;
+      a.x = s.x + dx * k; a.z = s.z + dz * k;
+    } else {
+      const px = s.hx + rad - Math.abs(a.x - s.x), pz = s.hz + rad - Math.abs(a.z - s.z);
+      if (px < pz) a.x += px * Math.sign(a.x - s.x || 1); else a.z += pz * Math.sign(a.z - s.z || 1);
+    }
+  }
+  a.x = Math.max(-SIZE, Math.min(SIZE, a.x)); a.z = Math.max(-SIZE, Math.min(SIZE, a.z));
+}
+function physics(a, dt) {
+  a.vy -= 18 * dt; a.y += a.vy * dt;
+  let floor = 0, on = null;
+  for (const s of solids) if (s.kind !== "lolly" && s.kind !== "cane" && a.y >= s.h - .45 && a.vy <= 0 && inside(s, a.x, a.z, .1) && s.h > floor) { floor = s.h; on = s; }
+  a.ground = false;
+  if (a.y <= floor) {
+    a.y = floor;
+    if (on && on.bounce && a.vy < -1) { a.vy = 10.5; tone(300, .12, 0, "sine", .1); tone(600, .15, .06, "sine", .08); }
+    else { a.vy = 0; a.ground = true; }
+  }
+}
+function freeSpot(minDist, from) {
+  for (let i = 0; i < 300; i++) {
+    const x = (Math.random() - .5) * 2 * (SIZE - 1.5), z = (Math.random() - .5) * 2 * (SIZE - 1.5);
+    if (solids.some(s => inside(s, x, z, .9))) continue;
+    if (from.every(f => Math.hypot(f.x - x, f.z - z) >= minDist)) return {x, z};
+  }
+  return {x:0, z:0};
+}
+
+/* ================= spillet ================= */
+const DIFF = [
+  {cats:2, speed:2.4, range:10, react:1.4, reload:2.2, shot:9},
+  {cats:3, speed:3.0, range:13, react:.95, reload:1.7, shot:11},
+  {cats:4, speed:3.7, range:16, react:.6,  reload:1.3, shot:13}
+];
+const KEYMAP = [
+  {up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:["Enter", "NumpadEnter"], fire:["ShiftRight", "Numpad0"]},
+  {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:["Space"], fire:["KeyE"]}
+];
+const HATS = [hex("#2f8bff"), hex("#ff3b3b")];
+const NAMES = ["Blå nisse", "Rød nisse"];
+const keys = new Set();
+let players = [], cats = [], helpers = [], treats = [], shots = [], sparks = [];
+let numPlayers = 2, diff = 0, level = 1, got = 0, state = "menu", time = 0, banner = "", bannerT = 0, huntT = 0;
+
+const need = () => level * 10;
+function say(text, secs = 2.5) { banner = text; bannerT = secs; }
+
+function newTreat() {
+  const p = freeSpot(5, players.concat(treats));
+  treats.push(p);
+}
+
+/* start (eller genstart) en runde: alle spillere er nisser igen */
+function newRound() {
+  players.forEach((p, i) => Object.assign(p, {x:i ? -1.6 : 1.6, z:0, y:0, vy:0, yaw:i ? -.6 : .6, cat:false, safe:4, cool:0, seen:0, walk:0, camD:5.5}));
+  cats = [];
+  for (let i = 0; i < DIFF[diff].cats; i++) {
+    const s = freeSpot(16, players.concat(cats));
+    cats.push({x:s.x, z:s.z, y:0, vy:0, yaw:Math.random() * TAU, goal:freeSpot(0, []), alert:0, cool:2, stuck:0, walk:0, look:0, col:CANDY[[1, 6, 4, 3][i]]});
+  }
+  helpers = [];
+  for (let i = 0; i < 3; i++) newHelper();
+  shots = []; sparks = []; huntT = 0;
+}
+/* computerens nisser gemmer sig bag slikket */
+function newHelper() {
+  let spot;
+  for (let i = 0; i < 20; i++) {
+    const s = solids[Math.random() * solids.length | 0], a = Math.random() * TAU, d = (s.r || Math.max(s.hx, s.hz)) + .7;
+    spot = {x:s.x + Math.cos(a) * d, z:s.z + Math.sin(a) * d};
+    if (Math.abs(spot.x) < SIZE && Math.abs(spot.z) < SIZE && !solids.some(o => inside(o, spot.x, spot.z, .3)) && players.every(p => Math.hypot(p.x - spot.x, p.z - spot.z) > 9)) break;
+  }
+  helpers.push({x:spot.x, z:spot.z, y:0, yaw:Math.random() * TAU, col:CANDY[3 + (Math.random() * 4 | 0)]});
+}
+
+function startLevel() {
+  buildWorld(level);
+  got = 0; treats = [];
+  newRound();
+  for (let i = 0; i < 14; i++) newTreat();
+  say("Level " + level + ": find " + need() + " kattegodbidder!", 3);
+}
+
+function puff(x, y, z, col) {
+  for (let i = 0; i < 16; i++) sparks.push({x, y, z, vx:(Math.random() - .5) * 6, vy:Math.random() * 6, vz:(Math.random() - .5) * 6, t:.8, col:i % 2 ? col : WHITE});
+}
+
+function shoot(from, tx, ty, tz, owner) {
+  const sy = from.y + 1.0, dx = tx - from.x, dy = ty - sy, dz = tz - from.z, l = Math.hypot(dx, dy, dz) || 1, v = owner ? 17 : DIFF[diff].shot;
+  shots.push({x:from.x + dx / l * .7, y:sy, z:from.z + dz / l * .7, vx:dx / l * v, vy:dy / l * v, vz:dz / l * v, t:1.6, owner, col:CANDY[Math.random() * CANDY.length | 0]});
+  tone(owner ? 700 : 240, .1, 0, "square", .06); tone(owner ? 1000 : 160, .12, .05, "square", .05);
+}
+
+function caught(p) {
+  p.cat = true; p.seen = 0; p.cool = 1.5;
+  puff(p.x, p.y + .8, p.z, HATS[p.id]);
+  jingle([660, 440, 520, 780]);
+  if (players.every(q => q.cat)) { huntT = 25; say("Nu er I katte! Find nisserne, inden tiden løber ud!", 3.5); }
+  else say(NAMES[p.id] + " blev til en kat!", 2.5);
+}
+
+function updatePlayer(p, dt) {
+  const maps = numPlayers === 1 ? KEYMAP : [KEYMAP[p.id]];
+  const held = name => maps.some(m => [].concat(m[name]).some(k => keys.has(k)));
+  p.yaw += ((held("left") ? 1 : 0) - (held("right") ? 1 : 0)) * 2.7 * dt;
+  const go = (held("up") ? 1 : 0) - (held("down") ? .6 : 0);
+  p.x += Math.sin(p.yaw) * go * 5.2 * dt; p.z += Math.cos(p.yaw) * go * 5.2 * dt;
+  p.walk = go ? p.walk + dt * 11 : 0;
+  if (held("jump") && p.ground) { p.vy = 7.4; p.ground = false; tone(520, .09, 0, "sine", .09); }
+  collide(p, .4); physics(p, dt);
+  p.safe = Math.max(0, p.safe - dt); p.cool = Math.max(0, p.cool - dt);
+
+  if (!p.cat) {
+    for (let i = treats.length - 1; i >= 0; i--) {
+      const t = treats[i];
+      if (p.y < 1.4 && Math.hypot(t.x - p.x, t.z - p.z) < 1) {
+        treats.splice(i, 1); got++; p.treats++; p.score += 10;
+        puff(t.x, .8, t.z, CANDY[1]); jingle([784, 1047]);
+        newTreat();
+      }
+    }
+  } else if (held("fire") && p.cool <= 0) {
+    p.cool = .55;
+    // lidt hjælp til at sigte på nisser lige foran
+    let best = null, bd = 16;
+    for (const n of helpers.concat(players.filter(q => !q.cat))) {
+      const d = Math.hypot(n.x - p.x, n.z - p.z), a = Math.atan2(n.x - p.x, n.z - p.z) - p.yaw;
+      if (d < bd && Math.cos(a) > .88) { best = n; bd = d; }
+    }
+    if (best) shoot(p, best.x, best.y + .7, best.z, p);
+    else shoot(p, p.x + Math.sin(p.yaw) * 10, p.y + .8, p.z + Math.cos(p.yaw) * 10, p);
+  }
+}
+
+function canSee(c, n) {
+  const d = Math.hypot(n.x - c.x, n.z - c.z);
+  if (d > DIFF[diff].range) return false;
+  const a = Math.atan2(n.x - c.x, n.z - c.z) - c.yaw;
+  if (d > 2.5 && Math.cos(a) < .45) return false;          // kigger kun fremad
+  return !blocked(c.x, c.z, n.x, n.z, n.y + .9);
+}
+
+function updateCat(c, dt) {
+  const D = DIFF[diff];
+  c.cool -= dt;
+  let target = null, td = 1e9;
+  for (const p of players) if (!p.cat && p.safe <= 0 && canSee(c, p)) {
+    const d = Math.hypot(p.x - c.x, p.z - c.z);
+    if (d < td) { td = d; target = p; }
+  }
+  let speed = D.speed;
+  if (target) {
+    c.alert = Math.min(D.react, c.alert + dt);
+    target.seen = Math.max(target.seen, c.alert / D.react);
+    c.goal = {x:target.x, z:target.z};
+    if (td < 6) speed *= .35;
+    if (c.alert >= D.react && c.cool <= 0) { c.cool = D.reload; shoot(c, target.x, target.y + .7, target.z, null); }
+  } else c.alert = Math.max(0, c.alert - dt);
+
+  const gx = c.goal.x - c.x, gz = c.goal.z - c.z, gd = Math.hypot(gx, gz);
+  if (gd < 1) { c.look += dt; if (c.look > 1.2) { c.goal = freeSpot(0, []); c.look = 0; } else c.yaw += dt * 2.5; return; }
+  let turn = Math.atan2(gx, gz) - c.yaw;
+  turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+  c.yaw += Math.max(-4 * dt, Math.min(4 * dt, turn));
+  const ox = c.x, oz = c.z;
+  c.x += Math.sin(c.yaw) * speed * dt; c.z += Math.cos(c.yaw) * speed * dt;
+  c.walk += dt * 9;
+  collide(c, .55);
+  // sidder katten fast bag noget slik, finder den et nyt sted at lede
+  c.stuck = Math.hypot(c.x - ox, c.z - oz) < speed * dt * .5 ? c.stuck + dt : Math.max(0, c.stuck - dt);
+  if (c.stuck > .6) { c.goal = freeSpot(0, []); c.stuck = 0; }
+}
+
+function updateShots(dt) {
+  for (const s of shots) {
+    s.t -= dt;
+    const ox = s.x, oz = s.z;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    if (s.y < 0 || blocked(ox, oz, s.x, s.z, s.y)) { puff(s.x, s.y, s.z, s.col); s.t = 0; continue; }
+    const hits = n => Math.hypot(n.x - s.x, n.z - s.z) < .65 && Math.abs(n.y + .7 - s.y) < .9;
+    const p = players.find(q => !q.cat && q.safe <= 0 && q !== s.owner && hits(q));
+    if (p) { if (s.owner) s.owner.score += 50; caught(p); s.t = 0; continue; }
+    if (s.owner) {
+      const i = helpers.findIndex(hits);
+      if (i >= 0) {
+        const h = helpers.splice(i, 1)[0];
+        s.owner.score += 50; s.t = 0; puff(h.x, .8, h.z, h.col); jingle([660, 880, 1100]);
+        say(NAMES[s.owner.id] + " fandt en nisse! +50", 1.6);
+        if (huntT <= 0) newHelper();
+      }
+    }
+  }
+  shots = shots.filter(s => s.t > 0);
+}
+
+function update(dt) {
+  time += dt;
+  bannerT -= dt;
+  for (const p of sparks) { p.t -= dt; p.vy -= 12 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; }
+  sparks = sparks.filter(p => p.t > 0);
+  players.forEach(p => p.seen = 0);
+  players.forEach(p => updatePlayer(p, dt));
+  cats.forEach(c => updateCat(c, dt));
+  updateShots(dt);
+
+  if (got >= need()) {
+    jingle([523, 659, 784, 1047, 784, 1047]);
+    if (level >= 10) return win();
+    level++; startLevel();
+  } else if (huntT > 0) {
+    huntT -= dt;
+    if (huntT <= 0 || !helpers.length) { newRound(); say("I er nisser igen! Saml videre.", 2.5); }
+  }
+}
+
+function win() {
+  state = "menu";
+  const [a, b] = players;
+  $("title").textContent = "🏆 I har vundet spillet! 🏆";
+  $("msg").innerHTML = "I klarede alle 10 levels!<br>" + players.map(p => NAMES[p.id] + ": <b>" + p.score + "</b> point og " + p.treats + " godbidder").join("<br>") +
+    (b ? "<br><b>" + (a.score === b.score ? "Det blev uafgjort!" : NAMES[a.score > b.score ? 0 : 1] + " fik flest point!") + "</b>" : "");
+  $("start").textContent = "Start forfra";
+  $("menu").classList.remove("hidden");
+}
+
+/* ================= tegning ================= */
+/* del af en figur: (side, op, frem) i figurens eget koordinatsystem */
+function part(a, shape, side, up, fwd, sx, sy, sz, col, tilt = 0) {
+  const s = Math.sin(a.yaw), c = Math.cos(a.yaw);
+  draw(shape, a.x + c * side + s * fwd, a.y + up, a.z - s * side + c * fwd, sx, sy, sz, col, a.yaw, tilt);
+}
+function drawGnome(n, hat) {
+  const step = Math.sin(n.walk || 0) * .18;
+  for (const d of [-1, 1]) {
+    part(n, SPHERE, d * .18, .12, d * step + .06, .14, .12, .22, CHOC);
+    part(n, SPHERE, d * .4, .62, -d * step, .1, .2, .1, hat);
+    part(n, SPHERE, d * .11, 1.12, .27, .045, .05, .04, BLACK);
+  }
+  part(n, CONE, 0, .15, 0, .45, .85, .45, hat);
+  part(n, SPHERE, 0, 1.05, 0, .3, .3, .3, SKIN);
+  part(n, SPHERE, 0, 1.02, .31, .08, .08, .08, PINK);
+  part(n, SPHERE, 0, .84, .2, .26, .24, .16, WHITE);
+  part(n, CYL, 0, 1.24, -.02, .38, .09, .38, WHITE);
+  part(n, CONE, 0, 1.3, -.02, .33, .8, .33, hat, -.2);
+  part(n, SPHERE, 0, 2.08, -.18, .1, .1, .1, WHITE);
+}
+function drawCat(a, col, hat) {
+  const step = Math.sin(a.walk || 0) * .2;
+  for (const d of [-1, 1]) {
+    part(a, SPHERE, d * .24, .18, d * step, .16, .2, .2, col);
+    part(a, CONE, d * .25, 1.64, 0, .17, .36, .12, col);
+    part(a, SPHERE, d * .15, 1.46, .36, .1, .12, .07, WHITE);
+    part(a, SPHERE, d * .15, 1.46, .43, .045, .08, .03, BLACK);
+    part(a, BOX, d * .36, 1.27, .36, .18, .008, .008, BLACK);
+  }
+  part(a, SPHERE, 0, .68, 0, .45, .55, .38, col);
+  part(a, SPHERE, 0, 1.38, .03, .44, .4, .4, col);
+  part(a, SPHERE, 0, 1.3, .42, .06, .045, .04, PINK);
+  for (let i = 0; i < 5; i++) part(a, SPHERE, Math.sin(time * 4 + i * .6) * .07 * i, .4 + i * i * .05, -.4 - i * .14, .11, .11, .11, col);
+  // legetøjspistol, der skyder bolsjer
+  part(a, BOX, -.46, .86, .38, .09, .1, .34, CANDY[4]);
+  part(a, BOX, -.46, .72, .18, .06, .12, .07, CANDY[2]);
+  part(a, SPHERE, -.46, .9, .75, .14, .14, .14, CANDY[0]);
+  part(a, SPHERE, -.46, 1.04, .34, .11, .11, .11, CANDY[2]);
+  if (hat) { part(a, CONE, 0, 1.74, -.05, .2, .6, .2, hat); part(a, SPHERE, 0, 2.36, -.05, .09, .09, .09, WHITE); }
+}
+function drawTreat(t, i) {
+  const y = .7 + Math.sin(time * 3 + i) * .14, a = time * 2 + i;
+  const gold = hex("#ff9d1f");
+  draw(SPHERE, t.x, y, t.z, .34, .22, .16, gold, a);
+  for (const d of [-1, 1]) draw(SPHERE, t.x + Math.cos(a) * .42 * d, y, t.z - Math.sin(a) * .42 * d, .11, .26, .08, gold, a);
+  draw(SPHERE, t.x, y + .75, t.z, .09, .09, .09, hex("#fff27a"));
+  draw(CYL, t.x, .03, t.z, .55, .02, .55, hex("#fff27a"));
+}
+
+function scene() {
+  drawWorld(time);
+  treats.forEach(drawTreat);
+  helpers.forEach(n => drawGnome(n, n.col));
+  for (const p of players) {
+    if (p.cat) drawCat(p, hex("#c9c9d9"), HATS[p.id]);
+    else if (!(p.safe > 0 && state === "play" && Math.floor(time * 8) % 2)) drawGnome(p, HATS[p.id]);
+  }
+  for (const c of cats) {
+    drawCat(c, c.col);
+    if (c.alert > 0) {          // udråbstegn: katten har set noget
+      const k = c.alert / DIFF[diff].react, col = k >= 1 ? CANDY[7] : CANDY[2];
+      draw(BOX, c.x, 2.55, c.z, .09, .1 + .2 * k, .09, col); draw(SPHERE, c.x, 2.05, c.z, .12, .12, .12, col);
+    }
+  }
+  for (const s of shots) draw(SPHERE, s.x, s.y, s.z, .2, .2, .2, s.col);
+  for (const s of sparks) draw(SPHERE, s.x, s.y, s.z, .09, .09, .09, s.col);
+}
+
+function render(dt) {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(devicePixelRatio || 1, 1.5);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const views = state === "menu" ? 1 : players.length;
+  gl.enable(gl.SCISSOR_TEST);
+  bound = null;
+  for (let i = 0; i < views; i++) {
+    // blå nisse (piletaster) sidder til højre ved tastaturet, rød (WASD) til venstre
+    const col = views === 2 ? 1 - i : 0;
+    const vw = Math.floor(cv.width / views), vx = col * vw;
+    gl.viewport(vx, 0, vw, cv.height); gl.scissor(vx, 0, vw, cv.height);
+    gl.clearColor(1, .84, .94, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    let eye, at;
+    if (state === "menu") { eye = [Math.sin(time * .12) * 24, 14, Math.cos(time * .12) * 24]; at = [0, 0, 0]; }
+    else {
+      const p = players[i], sx = Math.sin(p.yaw), cz = Math.cos(p.yaw);
+      // ryk kameraet tættere på, hvis der er slik i vejen
+      let d = 5.5;
+      while (d > 2 && blocked(p.x, p.z, p.x - sx * d, p.z - cz * d, p.y + 2.4)) d -= .25;
+      p.camD += (d - p.camD) * Math.min(1, dt * 8);
+      eye = [p.x - sx * p.camD, p.y + 3.4 + (5.5 - p.camD) * .5, p.z - cz * p.camD];
+      at = [p.x + sx * 2, p.y + 1, p.z + cz * 2];
+    }
+    gl.uniformMatrix4fv(loc.vp, false, viewProj(eye, at, vw / cv.height));
+    gl.uniform3fv(loc.eye, eye);
+    scene();
+  }
+}
+
+function hud() {
+  const playing = state !== "menu";
+  $("split").classList.toggle("hidden", !(playing && players.length === 2));
+  $("top").textContent = playing ? "Level " + level + " / 10  ·  🐟 " + got + " / " + need() + (huntT > 0 ? "  ·  ⏱ " + Math.ceil(huntT) : "") : "";
+  $("banner").textContent = state === "pause" ? "Pause (tryk P)" : (playing && bannerT > 0 ? banner : "");
+  for (let i = 0; i < 2; i++) {
+    const el = $("hud" + i), p = players[i];
+    if (!playing || !p) { el.innerHTML = ""; continue; }
+    const col = players.length === 2 ? 1 - i : 0;
+    el.style.left = col * 100 / players.length + "%"; el.style.width = 100 / players.length + "%";
+    const status = p.cat ? "🐱 Du er en kat: find nisserne og skyd!" :
+      p.seen >= 1 ? "❗ Løb og gem dig!" : p.seen > 0 ? "👀 En kat kigger på dig …" : "🙈 Ingen kan se dig";
+    let arrow = "";
+    const list = p.cat ? helpers.concat(players.filter(q => !q.cat)) : treats;
+    let near = null, nd = 1e9;
+    for (const t of list) { const d = Math.hypot(t.x - p.x, t.z - p.z); if (d < nd) { nd = d; near = t; } }
+    if (near && (!p.cat || nd > 9)) {
+      const deg = (p.yaw - Math.atan2(near.x - p.x, near.z - p.z)) * 180 / Math.PI;
+      arrow = '<span style="transform:rotate(' + deg.toFixed(0) + 'deg)">⬆</span><br>' + (p.cat ? "nisse" : "godbid");
+    }
+    el.innerHTML = '<div class="info">' + NAMES[p.id] + " · " + p.score + ' point</div><div class="status">' + status + '</div><div class="arrow">' + arrow + "</div>";
+  }
+}
+
+/* ================= menu og taster ================= */
+function choose(id, set) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    [...$(id).children].forEach(c => c.classList.toggle("on", c === b));
+    set(+b.dataset.v);
+  });
+}
+choose("players", v => numPlayers = v);
+choose("diff", v => diff = v);
+
+function start() {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  ac.resume();
+  players = [];
+  for (let i = 0; i < numPlayers; i++) players.push({id:i, score:0, treats:0});
+  level = 1; keys.clear(); state = "play";
+  startLevel();
+  $("menu").classList.add("hidden"); $("start").blur();
+  jingle([523, 659, 784, 1047]);
+}
+$("start").addEventListener("click", start);
+
+addEventListener("keydown", e => {
+  if (e.code === "KeyM") sound = !sound;
+  if (state === "menu") return;
+  e.preventDefault();
+  if (e.code === "KeyP") state = state === "pause" ? "play" : "pause";
+  else if (e.code === "Escape") {
+    state = "menu"; $("title").textContent = "🍭 Nisse-gemmeleg 🍬"; $("start").textContent = "Start forfra";
+    $("menu").classList.remove("hidden");
+  } else keys.add(e.code);
+});
+addEventListener("keyup", e => keys.delete(e.code));
+addEventListener("blur", () => { keys.clear(); if (state === "play") state = "pause"; });
+
+let last = 0;
+function frame(t) {
+  const dt = Math.max(0, Math.min((t - last) / 1000, .05)); last = t;
+  if (state === "play") update(dt); else if (state === "menu") time += dt;
+  render(dt); hud();
+  requestAnimationFrame(frame);
+}
+buildWorld(1);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
