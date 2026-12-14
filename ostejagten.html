@@ -29,7 +29,7 @@
   <canvas id="c" width="760" height="600"></canvas>
   <div id="menu">
     <h1 id="title">🧀 Ostejagten</h1>
-    <p id="msg">Saml al osten, og pas på kattene!<br>De store gyldne oste gør kattene bange, så I kan jage dem.</p>
+    <p id="msg">Saml al osten, og pas på kattene!<br>De store gyldne oste gør kattene bange, så I kan jage dem.<br>Fang bonusserne: ⚡ lynsko · ❄️ frys kattene · 🛡️ skjold · ❤️ ekstra liv · 💎 500 point.<br>Mød hinanden for en high five!</p>
     <div class="row" id="players">
       <button data-v="1">1 spiller</button><button data-v="2" class="on">2 spillere (sammen)</button>
     </div>
@@ -109,6 +109,43 @@ let players = 2, diff = 0, state = "menu", ready = 0, fright = 0, chain = 0, tim
 let best = 0;
 try { best = +localStorage.getItem("ostejagten") || 0; } catch (e) {}
 
+/* ---------- bonusser ---------- */
+const BONUS = [["⚡","Lynsko!"], ["❄️","Kattene er frosset!"], ["🛡️","Skjold!"], ["❤️","Ekstra liv!"], ["💎","Diamantost +500"]];
+let bonus = null, bonusIn = 6, freeze = 0, five = 0, lost = 0, confetti = [];
+
+function updateBonus(dt) {
+  freeze = Math.max(0, freeze - dt); five = Math.max(0, five - dt);
+  for (const m of mice) { m.fast = Math.max(0, (m.fast || 0) - dt); m.shield = Math.max(0, (m.shield || 0) - dt); }
+  if (bonus && (bonus.t -= dt) <= 0) bonus = null;
+  if (!bonus && (bonusIn -= dt) <= 0) {
+    const free = [];
+    grid.forEach((r, y) => r.forEach((c, x) => { if (c !== "#" && mice.every(m => Math.abs(m.x - x) + Math.abs(m.y - y) > 4)) free.push([x, y]); }));
+    const [x, y] = free[Math.random() * free.length | 0];
+    bonus = {x, y, kind:Math.random() * BONUS.length | 0, t:9};
+    bonusIn = 8; tone(880, .08); tone(1175, .12, .08);
+  }
+  if (bonus) for (const m of mice) {
+    const [mx, my] = pos(m);
+    if (Math.hypot(mx - bonus.x, my - bonus.y) > .7) continue;
+    if (bonus.kind === 0) m.fast = 6;
+    if (bonus.kind === 1) freeze = 5;
+    if (bonus.kind === 2) m.shield = 8;
+    if (bonus.kind === 3) lives = Math.min(lives + 1, 9);
+    if (bonus.kind === 4) score += 500;
+    pops.push({x:mx, y:my, text:BONUS[bonus.kind][1], t:1.4});
+    jingle([523, 784, 1047, 1319]); bonus = null; break;
+  }
+  if (mice.length === 2 && five <= 0) {
+    const [ax, ay] = pos(mice[0]), [bx, by] = pos(mice[1]);
+    if (time > 8 && Math.hypot(ax - bx, ay - by) < .8) {
+      five = 15; score += 100; pops.push({x:ax, y:ay, text:"🙌 High five +100", t:1.4}); jingle([784, 988, 1175]);
+    }
+  }
+}
+function party() {
+  for (let i = 0; i < 140; i++) confetti.push({x:Math.random() * 760, y:-Math.random() * 300, v:120 + Math.random() * 180, c:["#ff5d7a","#ffd23f","#6fd3ff","#8fd16a","#c86bff"][i % 5]});
+}
+
 /* ---------- lyd ---------- */
 let ac;
 function tone(freq, dur, delay = 0, type = "triangle", vol = .12) {
@@ -146,7 +183,7 @@ function resetActors() {
     const [x, y] = HOMES[i];
     cats.push(actor(x, y, {color:CAT_COLORS[i], wait:1 + i * 2.5, scared:false}));
   }
-  fright = 0; ready = 2;
+  fright = 0; ready = 2; freeze = 0; bonus = null; bonusIn = 6;
 }
 
 /* Fælles bevægelse felt for felt. choose() bestemmer retningen midt i et felt. */
@@ -214,6 +251,8 @@ function steerCat(k) {
 function update(dt) {
   time += dt;
   pops = pops.filter(p => (p.t -= dt) > 0);
+  for (const c of confetti) c.y += c.v * dt;
+  confetti = confetti.filter(c => c.y < 600);
   if (ready > 0) { ready -= dt; return; }
   if (fright > 0 && (fright -= dt) <= 0) cats.forEach(k => k.scared = false);
 
@@ -230,12 +269,13 @@ function update(dt) {
     if (m.want && m.p > 0 && m.want[0] === -m.dx && m.want[1] === -m.dy) {
       m.x += m.dx; m.y += m.dy; [m.dx, m.dy] = m.want; m.p = 1 - m.p;
     }
-    move(m, 4.6, dt, steerMouse, eat);
+    move(m, m.fast > 0 ? 6.6 : 4.6, dt, steerMouse, eat);
     if (m.dx || m.dy) m.face = Math.atan2(m.dy, m.dx);
   }
 
   const faster = Math.min(level - 1, 6) * .15;
   for (const k of cats) {
+    if (freeze > 0) continue;
     if (k.wait > 0) { k.wait -= dt; continue; }
     move(k, (DIFF[diff].cat + faster) * (k.scared ? .6 : 1), dt, steerCat);
   }
@@ -248,16 +288,19 @@ function update(dt) {
       score += pts; pops.push({x:bx, y:by, text:"+" + pts, t:1});
       home(k); k.scared = false; k.wait = 3;
       jingle([660, 880, 1100]);
-    } else if (m.safe <= 0 && k.wait <= 0) {
-      lives--; pops.push({x:ax, y:ay, text:"Av!", t:1.2});
+    } else if (m.safe <= 0 && k.wait <= 0 && !(m.shield > 0) && freeze <= 0) {
+      lives--; lost++; pops.push({x:ax, y:ay, text:"Av!", t:1.2});
       home(m); m.want = m.prev = null; m.safe = 3;
       jingle([440, 330, 220]);
       if (lives <= 0) return finish();
     }
   }
 
+  updateBonus(dt);
   if (crumbs <= 0) {
-    score += 500; level++;
+    const stars = lost === 0 ? 3 : lost === 1 ? 2 : 1;
+    score += 500 + stars * 100; level++; lost = 0; party();
+    pops.push({x:9, y:5, text:"⭐".repeat(stars) + " Flot!", t:3});
     jingle([523, 659, 784, 1047, 784, 1047]);
     loadLevel();
     ready = 3;
@@ -329,8 +372,19 @@ function draw() {
       g.restore();
     }
   }
+  g.textAlign = "center"; g.textBaseline = "middle";
+  if (bonus && (bonus.t > 2.5 || Math.floor(time * 8) % 2)) {
+    g.font = (30 + Math.sin(time * 6) * 4 | 0) + "px Segoe UI Emoji, Apple Color Emoji";
+    g.fillStyle = "#fff"; g.fillText(BONUS[bonus.kind][0], bonus.x * T + 20, bonus.y * T + 22);
+  }
   cats.forEach(drawCat);
+  if (freeze > 0) for (const k of cats) { const [x, y] = pos(k); g.fillStyle = "rgba(170,225,255,.55)"; g.fillRect(x * T + 2, y * T + 2, T - 4, T - 4); }
   mice.forEach(drawMouse);
+  for (const m of mice) if (m.shield > 0 || m.fast > 0) {
+    const [x, y] = pos(m); g.lineWidth = 3; g.strokeStyle = m.shield > 0 ? "#8ff" : "#ffd23f";
+    g.beginPath(); g.arc(x * T + 20, y * T + 20, 19 + Math.sin(time * 10) * 2, 0, 7); g.stroke();
+  }
+  for (const c of confetti) { g.fillStyle = c.c; g.fillRect(c.x + Math.sin(time * 6 + c.v) * 6, c.y, 8, 12); }
 
   g.textAlign = "center"; g.textBaseline = "middle"; g.font = "bold 20px Segoe UI";
   for (const p of pops) { g.fillStyle = "#fff"; g.fillText(p.text, p.x * T + 20, p.y * T + 20 - (1 - p.t) * 24); }
@@ -364,6 +418,7 @@ function start() {
   ac = ac || new (window.AudioContext || window.webkitAudioContext)();
   ac.resume();
   score = 0; level = 1; lives = DIFF[diff].lives; pops = [];
+  lost = 0; five = 0; confetti = []; time = 0;
   loadLevel(); state = "play";
   $("menu").classList.add("hidden");
   $("start").blur();

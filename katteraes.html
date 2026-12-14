@@ -34,7 +34,7 @@
 <div id="banner"></div>
 <div id="menu">
   <h1 id="title">🐱💣 Katteræs 🏎️</h1>
-  <p id="msg">Du er katten i racerbilen! Skyd bomber på menneskene, og kom først i mål efter 3 omgange.<br>Bilen giver selv gas, så du skal bare styre og skyde.</p>
+  <p id="msg">Du er katten i racerbilen! Skyd bomber på menneskene, og kom først i mål efter 3 omgange.<br>Bilen giver selv gas, så du skal bare styre og skyde.<br>Kør gennem <b>?-kasserne</b> for superting, saml mønter for mere fart, og flyv på ramperne!</p>
   <div class="row" id="players"><button data-v="1" class="on">1 spiller (kat)</button><button data-v="2">2 spillere (kat mod menneske)</button></div>
   <div class="row" id="diff"><button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button></div>
   <table class="kb">
@@ -189,6 +189,41 @@ const C = {grass:hex("#54c45a"), stud:hex("#63d869"), road:hex("#5d6470"), road2
 const COLORS = [C.red, C.blue, C.yellow, C.purple, C.cyan, C.pink, C.orange];
 const BOOSTS = [30, 95, 150].map((i, k) => ({i, ...onTrack(i, (k - 1) * 2.5)}));
 
+/* kasser med overraskelser, mønter og ramper */
+const BOXES = [], COINS = [], RAMPS = [70, 172].map(i => ({i, ...onTrack(i, 0)}));
+for (const i of [20, 58, 112, 160, 196]) for (const side of [-2.8, 0, 2.8]) BOXES.push({...onTrack(i, side), wait:0});
+[8, 40, 82, 124, 140, 182].forEach((i, k) => { for (let j = 0; j < 4; j++) COINS.push({...onTrack(i + j * 2, ((k % 3) - 1) * 2.6), wait:0}); });
+let puddles = [];
+
+function giveItem(c) {
+  // dem, der ligger bagerst, får de stærkeste ting
+  const behind = rank(c) > 2;
+  const pick = behind ? [0, 1, 2, 4][Math.random() * 4 | 0] : [0, 1, 3, 5][Math.random() * 4 | 0];
+  const names = ["🚀 Turbo!", "⭐ Superstjerne!", "💥 Kæmpebomber!", "🛡️ Skjold!", "💣💣💣 Tredobbelt bombe!", "🍯 Honningfælder!"];
+  if (pick === 0) c.boost = 2.2;
+  if (pick === 1) { c.star = 6; c.boost = 6; c.safe = 6; }
+  if (pick === 2) c.big = 4;
+  if (pick === 3) c.safe = 9, c.shield = 9;
+  if (pick === 4) c.triple = 4;
+  if (pick === 5) for (let k = 1; k <= 3; k++) puddles.push({x:c.x - Math.sin(c.yaw) * k * 2.6, z:c.z - Math.cos(c.yaw) * k * 2.6, t:20, owner:c});
+  say(c.name + ": " + names[pick], 1.8); jingle([523, 659, 784, 1047, 1319]);
+}
+
+function updateExtras(c, dt) {
+  c.star = Math.max(0, c.star - dt); c.shield = Math.max(0, c.shield - dt);
+  if (c.y > 0 || c.vy > 0) { c.vy -= 22 * dt; c.y = Math.max(0, c.y + c.vy * dt); if (c.y === 0) { c.vy = 0; c.boost = Math.max(c.boost, .5); tone(120, .15, 0, "square", .1); } }
+  else for (const r of RAMPS) if (c.v > 8 && Math.hypot(r.x - c.x, r.z - c.z) < 2.6) { c.vy = 9.5; if (c.human !== null) { c.coins++; tone(300, .25, 0, "sine", .12); tone(600, .25, .1, "sine", .1); } }
+  if (c.human === null) return;
+  for (const b of BOXES) if (b.wait <= 0 && c.y < 1.5 && Math.hypot(b.x - c.x, b.z - c.z) < 1.6) { b.wait = 5; giveItem(c); }
+  for (const m of COINS) if (m.wait <= 0 && Math.hypot(m.x - c.x, m.z - c.z) < 1.5) { m.wait = 12; c.coins++; tone(1319, .07); tone(1760, .12, .06); }
+}
+function knock(c, by) {
+  if (c.safe > 0 || c.done) return false;
+  c.spin = 1.3; c.safe = 3.5; c.v *= .3; c.coins = Math.max(0, c.coins - 3);
+  if (by && by !== c) by.hits++;
+  return true;
+}
+
 /* pynt: klodstræer, klodshuse og knopper i græsset */
 const trees = [], houses = [], studs = [];
 (function () {
@@ -223,6 +258,14 @@ function drawWorld() {
     const f = (k - 1) * .8, glow = Math.floor(time * 6 + k) % 3 === 0 ? C.white : C.yellow;
     for (const d of [-1, 1]) draw(BOX, b.x + Math.sin(b.yaw) * (f - .3) + Math.cos(b.yaw) * d * .5, .06, b.z + Math.cos(b.yaw) * (f - .3) - Math.sin(b.yaw) * d * .5, .65, .02, .16, glow, b.yaw + d * .7);
   }
+  for (const r of RAMPS) for (let k = 0; k < 5; k++) draw(BOX, r.x + Math.sin(r.yaw) * (k - 2) * .55, .06 + k * .07, r.z + Math.cos(r.yaw) * (k - 2) * .55, 2.4, .08 + k * .03, .32, k % 2 ? C.yellow : C.purple, r.yaw);
+  for (const b of BOXES) if (b.wait <= 0) {
+    const y = 1.1 + Math.sin(time * 4 + b.x) * .15, a = time * 2;
+    draw(BOX, b.x, y, b.z, .55, .55, .55, COLORS[(time * 4 + b.x | 0) % 7 + (b.x < 0 && (time * 4 + b.x | 0) % 7 < 0 ? 7 : 0)] || C.yellow, a);
+    draw(BOX, b.x, y + .85, b.z, .2, .08, .08, C.white, a); draw(BOX, b.x, y + 1.05, b.z, .08, .14, .08, C.white, a); draw(BOX, b.x, y + .68, b.z, .08, .08, .08, C.white, a);
+  }
+  for (const m of COINS) if (m.wait <= 0) draw(CYL, m.x, .75, m.z, .45, .12, .45, C.yellow, time * 4, Math.PI / 2);
+  for (const p of puddles) { draw(CYL, p.x, .05, p.z, 1.2, .06, 1.2, C.orange); draw(SPHERE, p.x, .1, p.z, .5, .2, .5, C.yellow); }
   for (const t of trees) {
     draw(BOX, t.x, 1.2 * t.s, t.z, .4 * t.s, 1.2 * t.s, .4 * t.s, C.brown);
     draw(BOX, t.x, 3.1 * t.s, t.z, 1.4 * t.s, .9 * t.s, 1.4 * t.s, C.green);
@@ -251,7 +294,7 @@ function say(t, s = 1.5) { banner = t; bannerT = s; }
 function makeCar(i, kind, name, col, human) {
   const start = onTrack(N - 5 - i * 3, i % 2 ? 2.2 : -2.2);
   return {x:start.x, z:start.z, y:0, yaw:start.yaw, v:0, idx:nearest(start.x, start.z).i, lap:-1, kind, name, col, human,
-          cool:0, spin:0, safe:0, boost:0, hits:0, done:0, lane:(i % 3 - 1) * 2.4, skin:i};
+          cool:0, spin:0, safe:0, boost:0, coins:0, vy:0, star:0, shield:0, big:0, triple:0, hits:0, done:0, lane:(i % 3 - 1) * 2.4, skin:i};
 }
 
 function start() {
@@ -263,7 +306,7 @@ function start() {
     cars.push(makeCar(i, "human", HUMAN_NAMES[i], col, null));
   });
   players = cars.filter(c => c.human !== null);
-  bombs = []; sparks = []; finishers = 0; endT = 0; countdown = 3.6; keys.clear(); state = "play";
+  bombs = []; sparks = []; puddles = []; BOXES.concat(COINS).forEach(o => o.wait = 0); finishers = 0; endT = 0; countdown = 3.6; keys.clear(); state = "play";
   $("menu").classList.add("hidden"); $("start").blur();
 }
 
@@ -287,7 +330,9 @@ function fire(c) {
     if (d < best && Math.cos(a - c.yaw) > .8) { best = d; dir = a; dist = d + o.v * d / 34 * .9; }
   }
   const speed = Math.max(34, c.v + 18), flight = dist / speed;
-  bombs.push({x:c.x + Math.sin(c.yaw) * 1.4, y:2, z:c.z + Math.cos(c.yaw) * 1.4, vx:Math.sin(dir) * speed, vz:Math.cos(dir) * speed,
+  const big = c.big > 0; if (big) c.big--;
+  const spread = c.triple > 0 ? [-.22, 0, .22] : [0]; if (c.triple > 0) c.triple--;
+  for (const off of spread) bombs.push({big, x:c.x + Math.sin(c.yaw) * 1.4, y:2, z:c.z + Math.cos(c.yaw) * 1.4, vx:Math.sin(dir + off) * speed, vz:Math.cos(dir + off) * speed,
     vy:(-2 + .5 * 20 * flight * flight) / Math.max(flight, .1), owner:c, t:0});
   if (c.human !== null) tone(220, .15, 0, "square", .1);
 }
@@ -303,7 +348,7 @@ function steerAI(c, dt) {
 function updateCar(c, dt) {
   c.cool -= dt; c.safe -= dt; c.boost -= dt;
   const D = DIFF[diff];
-  let max = c.human !== null ? 18 : D.speed;
+  let max = c.human !== null ? 18 + Math.min(c.coins, 15) * .2 : D.speed;
   // computerbilerne venter lidt, hvis de er langt foran, så løbet bliver spændende
   if (c.human === null) {
     const lead = progress(c) - Math.max(...players.map(progress));
@@ -343,6 +388,7 @@ function updateCar(c, dt) {
   if (off && c.boost <= 0) max = Math.min(max, 9);
   c.v += Math.max(-30 * dt, Math.min((c.boost > 0 ? 30 : 11) * dt, max - c.v));
   c.x += Math.sin(c.yaw) * c.v * dt; c.z += Math.cos(c.yaw) * c.v * dt;
+  updateExtras(c, dt);
 
   // autoværn: man kan ikke køre langt væk fra banen
   let n = nearest(c.x, c.z);
@@ -380,9 +426,8 @@ function updateBombs(dt) {
     if (b.y > .3 && !direct && b.t < 2) continue;
     b.dead = true; boom(b.x, Math.max(b.y, .3), b.z);
     for (const c of cars) {
-      if (c === b.owner || c.done || c.safe > 0 || Math.hypot(c.x - b.x, c.z - b.z) > 3) continue;
-      c.spin = 1.3; c.safe = 3.5; c.v *= .3;
-      b.owner.hits++;
+      if (c === b.owner || Math.hypot(c.x - b.x, c.z - b.z) > (b.big ? 6.5 : 3)) continue;
+      if (!knock(c, b.owner)) continue;
       if (b.owner.human !== null) { say("BUM! " + b.owner.name + " ramte " + c.name); jingle([660, 990]); }
     }
   }
@@ -408,6 +453,9 @@ function update(dt) {
     if (d < 2 && d > .001) { const k = (2 - d) / d / 2; a.x -= dx * k; a.z -= dz * k; b.x += dx * k; b.z += dz * k; }
   }
   updateBombs(dt);
+  BOXES.concat(COINS).forEach(o => o.wait -= dt);
+  puddles = puddles.filter(p => (p.t -= dt) > 0 && !cars.some(c => c !== p.owner && c.y < .5 && Math.hypot(c.x - p.x, c.z - p.z) < 1.5 && knock(c, p.owner)));
+  for (const a of cars) if (a.star > 0) for (const b of cars) if (a !== b && Math.hypot(a.x - b.x, a.z - b.z) < 2.4 && knock(b, a)) boom(b.x, 1, b.z);
   if (players.every(p => p.done) && (endT += dt) > 2.5) finish();
 }
 
@@ -415,7 +463,7 @@ function finish() {
   state = "menu";
   const cat = cars[0];
   $("title").textContent = cat.done === 1 ? "🏆 Katten vandt! 🏆" : "Godt kørt!";
-  $("msg").innerHTML = players.map(p => "<b>" + p.name + "</b>: nummer " + p.done + " i mål og ramte " + p.hits + " med bomber").join("<br>");
+  $("msg").innerHTML = players.map(p => (["🥇","🥈","🥉"][p.done - 1] || "🏁") + " <b>" + p.name + "</b>: nummer " + p.done + ", ramte " + p.hits + " med bomber, " + p.coins + " mønter").join("<br>");
   $("start").textContent = "Kør igen";
   $("menu").classList.remove("hidden");
 }
@@ -428,6 +476,8 @@ function part(a, shape, side, up, fwd, sx, sy, sz, col, yawAdd = 0, tilt = 0) {
 }
 function drawCar(c) {
   c.dyaw = c.yaw + (c.spin > 0 ? c.spin * 14 : 0);
+  if (c.star > 0) c = Object.assign({}, c, {col:COLORS[time * 12 % 7 | 0]});
+  if (c.shield > 0) for (let k = 0; k < 6; k++) draw(SPHERE, c.x + Math.cos(time * 4 + k) * 2.1, c.y + 1.2, c.z + Math.sin(time * 4 + k) * 2.1, .22, .22, .22, C.cyan);
   part(c, BOX, 0, .65, 0, .85, .3, 1.35, c.col);
   part(c, BOX, 0, .62, 1.45, .7, .2, .18, C.white);
   part(c, BOX, 0, 1.05, .75, .7, .12, .45, c.col);
@@ -468,7 +518,8 @@ function scene() {
   drawWorld();
   cars.forEach(drawCar);
   for (const b of bombs) {
-    draw(SPHERE, b.x, b.y, b.z, .45, .45, .45, C.black);
+    const r = b.big ? .85 : .45;
+    draw(SPHERE, b.x, b.y, b.z, r, r, r, C.black);
     draw(SPHERE, b.x, b.y + .55, b.z, .13, .13, .13, Math.floor(time * 16) % 2 ? C.yellow : C.red);
   }
   for (const s of sparks) draw(BOX, s.x, s.y, s.z, .13, .13, .13, s.col, s.t * 9, s.t * 7);
@@ -509,7 +560,7 @@ function hud() {
     el.style.left = (players.length === 2 ? 1 - i : 0) * 100 / players.length + "%"; el.style.width = 100 / players.length + "%";
     const wrong = Math.cos(p.yaw - at(p.idx).yaw) < -.3 && !p.done;
     el.innerHTML = '<div class="big">Nr. ' + (p.done || rank(p)) + " af " + cars.length + "</div>" + p.name + " · omgang " +
-      Math.max(1, Math.min(LAPS, p.lap + 1)) + " / " + LAPS + " · 💥 " + p.hits + (wrong ? '<div class="big">↩ Forkert vej!</div>' : "");
+      Math.max(1, Math.min(LAPS, p.lap + 1)) + " / " + LAPS + " · 🪙 " + p.coins + " · 💥 " + p.hits + (p.triple ? " · 💣x3" : "") + (p.big ? " · 💥stor" : "") + (wrong ? '<div class="big">↩ Forkert vej!</div>' : "");
   }
   if (!playing) return;
   const m = mapCtx, P = p => [85 + p.x * -1.45, 85 + p.z * -1.45];

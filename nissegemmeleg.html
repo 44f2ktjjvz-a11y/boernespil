@@ -38,7 +38,7 @@
 <div id="banner"></div>
 <div id="menu">
   <h1 id="title">🍭 Nisse-gemmeleg 🍬</h1>
-  <p id="msg">Saml kattegodbidder i slikverdenen, og gem jer for kattene!<br>Bliver du ramt af et bolsje, bliver du selv til en kat, der skal finde nisser.<br>Hop på de runde vingummier, så flyver du højt op.</p>
+  <p id="msg">Saml kattegodbidder i slikverdenen, og gem jer for kattene!<br>Bliver du ramt af et bolsje, bliver du selv til en kat, der skal finde nisser.<br>Hop på de runde vingummier, så flyver du højt op.<br>🎁 <b>Forklæd dig som slik</b> og stå helt stille, så kan kattene ikke se dig!<br>Fang de lysende kugler: blå = superfart, hvid = usynlig, lyseblå = frys kattene. Den store guldfisk tæller 3.</p>
   <div class="row" id="players"><button data-v="1">1 spiller</button><button data-v="2" class="on">2 spillere</button></div>
   <div class="row" id="diff"><button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button></div>
   <table class="kb">
@@ -46,6 +46,7 @@
     <tr><td>Gå og drej</td><td>Piletaster</td><td>W A S D</td></tr>
     <tr><td>Hop</td><td>Enter</td><td>Mellemrum</td></tr>
     <tr><td>Skyd (som kat)</td><td>Højre Shift</td><td>E</td></tr>
+    <tr><td>Forklæd dig</td><td>- (ved højre Shift)</td><td>Q</td></tr>
   </table>
   <p class="tonly">Venstre tommel går, ⤒ hopper, og træk til højre for at kigge rundt. Hold iPad'en på tværs.</p>
   <button id="start">Start!</button>
@@ -326,8 +327,8 @@ const DIFF = [
   {cats:4, speed:3.7, range:16, react:.6,  reload:1.3, shot:13}
 ];
 const KEYMAP = [
-  {up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:["Enter", "NumpadEnter"], fire:["ShiftRight", "Numpad0"]},
-  {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:["Space"], fire:["KeyE"]}
+  {up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:["Enter", "NumpadEnter"], fire:["ShiftRight", "Numpad0"], special:["Slash", "Numpad1"]},
+  {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:["Space"], fire:["KeyE"], special:["KeyQ"]}
 ];
 const HATS = [hex("#2f8bff"), hex("#ff3b3b")];
 const NAMES = ["Blå nisse", "Rød nisse"];
@@ -336,6 +337,28 @@ let players = [], cats = [], helpers = [], treats = [], shots = [], sparks = [];
 let numPlayers = 2, diff = 0, level = 1, got = 0, state = "menu", time = 0, banner = "", bannerT = 0, huntT = 0;
 
 const need = () => level * 10;
+const POWERS = [["#3f8bff","Superfart!"], ["#ffffff","Usynlig!"], ["#9ff0ff","Kattene er frosset!"]];
+let orbs = [], freeze = 0, gold = null, goldIn = 12;
+const hidden = p => p.invis > 0 || (p.disguise > 0 && p.still > .35);
+function newOrb(kind) { const s = freeSpot(6, players.concat(orbs)); orbs.push({x:s.x, z:s.z, kind, wait:0}); }
+function updateExtras(dt) {
+  freeze = Math.max(0, freeze - dt);
+  for (const o of orbs) {
+    if (o.wait > 0) { if ((o.wait -= dt) <= 0) Object.assign(o, freeSpot(6, players)); continue; }
+    const p = players.find(q => !q.cat && q.y < 1.6 && Math.hypot(q.x - o.x, q.z - o.z) < 1);
+    if (!p) continue;
+    if (o.kind === 0) p.fast = 7;
+    if (o.kind === 1) p.invis = 6;
+    if (o.kind === 2) freeze = 5;
+    o.wait = 10; puff(o.x, 1, o.z, hex(POWERS[o.kind][0])); jingle([523, 784, 1047, 1319]); say(POWERS[o.kind][1], 1.5);
+  }
+  if (!gold && (goldIn -= dt) <= 0) { const s = freeSpot(10, players); gold = {x:s.x, z:s.z, t:14}; say("✨ En guldfisk er dukket op!", 2); tone(1319, .2); tone(1760, .3, .15); }
+  if (gold) {
+    const p = players.find(q => !q.cat && q.y < 2 && Math.hypot(q.x - gold.x, q.z - gold.z) < 1.3);
+    if (p) { got += 3; p.treats += 3; p.score += 30; puff(gold.x, 1, gold.z, CANDY[2]); jingle([784, 988, 1175, 1568]); say(NAMES[p.id] + " fik guldfisken! +3", 1.8); }
+    if (p || (gold.t -= dt) <= 0) { gold = null; goldIn = 18; }
+  }
+}
 function say(text, secs = 2.5) { banner = text; bannerT = secs; }
 
 function newTreat() {
@@ -353,7 +376,9 @@ function newRound() {
   }
   helpers = [];
   for (let i = 0; i < 3; i++) newHelper();
-  shots = []; sparks = []; huntT = 0;
+  shots = []; sparks = []; huntT = 0; freeze = 0; gold = null; goldIn = 12;
+  orbs = []; for (let k = 0; k < 3; k++) newOrb(k);
+  players.forEach(p => Object.assign(p, {fast:0, invis:0, disguise:0, charge:0, still:0}));
 }
 /* computerens nisser gemmer sig bag slikket */
 function newHelper() {
@@ -405,7 +430,12 @@ function updatePlayer(p, dt) {
     if (m > .15) { p.yaw = p.cam + Math.atan2(-T.x, -T.y); go = m; }
     else if (held("fire")) p.yaw = p.cam;
   }
-  p.x += Math.sin(p.yaw) * go * 5.2 * dt; p.z += Math.cos(p.yaw) * go * 5.2 * dt;
+  const v = p.fast > 0 ? 8 : 5.2;
+  p.x += Math.sin(p.yaw) * go * v * dt; p.z += Math.cos(p.yaw) * go * v * dt;
+  p.fast = Math.max(0, p.fast - dt); p.invis = Math.max(0, p.invis - dt); p.charge = Math.max(0, p.charge - dt); p.disguise = Math.max(0, p.disguise - dt);
+  p.still = go || !p.ground ? 0 : p.still + dt;
+  if (!p.cat && held("special") && p.charge <= 0 && p.disguise <= 0) { p.disguise = 7; p.charge = 14; puff(p.x, 1, p.z, CANDY[6]); tone(440, .1); tone(660, .15, .08); }
+  if (p.cat) p.disguise = p.invis = 0;
   p.walk = go ? p.walk + dt * 11 : 0;
   if (held("jump") && p.ground) { p.vy = 7.4; p.ground = false; tone(520, .09, 0, "sine", .09); }
   collide(p, .4); physics(p, dt);
@@ -445,11 +475,13 @@ function updateCat(c, dt) {
   const D = DIFF[diff];
   c.cool -= dt;
   let target = null, td = 1e9;
-  for (const p of players) if (!p.cat && p.safe <= 0 && canSee(c, p)) {
+  for (const p of players) if (!p.cat && p.safe <= 0 && !hidden(p) && freeze <= 0 && canSee(c, p)) {
     const d = Math.hypot(p.x - c.x, p.z - c.z);
     if (d < td) { td = d; target = p; }
   }
   let speed = D.speed;
+  if (freeze > 0) { c.alert = 0; return; }
+  if (target && c.alert === 0) { tone(700, .12, 0, "sawtooth", .05); tone(520, .25, .12, "sawtooth", .05); }  // mjav!
   if (target) {
     c.alert = Math.min(D.react, c.alert + dt);
     target.seen = Math.max(target.seen, c.alert / D.react);
@@ -503,11 +535,13 @@ function update(dt) {
   players.forEach(p => updatePlayer(p, dt));
   cats.forEach(c => updateCat(c, dt));
   updateShots(dt);
+  updateExtras(dt);
 
   if (got >= need()) {
     jingle([523, 659, 784, 1047, 784, 1047]);
     if (level >= 10) return win();
-    level++; startLevel();
+    level++; startLevel(); say("⭐ Flot! Level " + level + ": find " + need() + " godbidder!", 3);
+    players.forEach(p => puff(p.x, 2.5, p.z, CANDY[2]));
   } else if (huntT > 0) {
     huntT -= dt;
     if (huntT <= 0 || !helpers.length) { newRound(); say("I er nisser igen! Saml videre.", 2.5); }
@@ -578,8 +612,22 @@ function scene() {
   drawWorld(time);
   treats.forEach(drawTreat);
   helpers.forEach(n => drawGnome(n, n.col));
+  for (const o of orbs) if (o.wait <= 0) {
+    const y = 1 + Math.sin(time * 4 + o.kind) * .2, col = hex(POWERS[o.kind][0]);
+    draw(SPHERE, o.x, y, o.z, .38, .38, .38, col); draw(TORUS, o.x, y, o.z, .48, .25, .48, CANDY[6], time * 3, .5);
+  }
+  if (gold) {
+    const y = 1.4 + Math.sin(time * 5) * .25, c = hex("#ffd700");
+    draw(SPHERE, gold.x, y, gold.z, .75, .48, .3, c, time * 2);
+    for (const d of [-1, 1]) draw(SPHERE, gold.x + Math.cos(time * 2) * .9 * d, y, gold.z - Math.sin(time * 2) * .9 * d, .22, .55, .12, c, time * 2);
+    draw(CYL, gold.x, 2.6, gold.z, .06, 6, .06, hex("#fff6a0"));
+  }
   for (const p of players) {
     if (p.cat) drawCat(p, hex("#c9c9d9"), HATS[p.id]);
+    else if (p.disguise > 0) {           // forklædt som en vingummi med en lille hue på
+      draw(SPHERE, p.x, p.y, p.z, .75, 1.0, .75, CANDY[3]);
+      draw(CONE, p.x, p.y + .92, p.z, .12, .28, .12, HATS[p.id]);
+    } else if (p.invis > 0) draw(TORUS, p.x, p.y + .15, p.z, .45, .15, .45, HATS[p.id], time * 4);
     else if (!(p.safe > 0 && state === "play" && Math.floor(time * 8) % 2)) drawGnome(p, HATS[p.id]);
   }
   for (const c of cats) {
@@ -632,7 +680,8 @@ function hud() {
     if (!playing || !p) { el.innerHTML = ""; continue; }
     const col = players.length === 2 ? 1 - i : 0;
     el.style.left = col * 100 / players.length + "%"; el.style.width = 100 / players.length + "%";
-    const status = p.cat ? "🐱 Du er en kat: find nisserne og skyd!" :
+    const special = p.cat ? "" : p.disguise > 0 ? (p.still > .35 ? "🎁 Du ligner slik!" : "🎁 Stå helt stille!") : p.invis > 0 ? "👻 Usynlig" : p.charge > 0 ? "🎁 klar om " + Math.ceil(p.charge) : "🎁 Forklædning klar";
+    const status = p.cat ? "🐱 Du er en kat: find nisserne og skyd!" : hidden(p) ? "🙈 " + special :
       p.seen >= 1 ? "❗ Løb og gem dig!" : p.seen > 0 ? "👀 En kat kigger på dig …" : "🙈 Ingen kan se dig";
     let arrow = "";
     const list = p.cat ? helpers.concat(players.filter(q => !q.cat)) : treats;
@@ -642,7 +691,7 @@ function hud() {
       const deg = (p.cam - Math.atan2(near.x - p.x, near.z - p.z)) * 180 / Math.PI;
       arrow = '<span style="transform:rotate(' + deg.toFixed(0) + 'deg)">⬆</span><br>' + (p.cat ? "nisse" : "godbid");
     }
-    el.innerHTML = '<div class="info">' + NAMES[p.id] + " · " + p.score + ' point</div><div class="status">' + status + '</div><div class="arrow">' + arrow + "</div>";
+    el.innerHTML = '<div class="info">' + NAMES[p.id] + " · " + p.score + ' point</div><div class="status">' + status + '</div>' + (special && !hidden(p) ? '<div class="info" style="margin-top:2px">' + special + '</div>' : '') + '<div class="arrow">' + arrow + "</div>";
   }
 }
 
@@ -711,7 +760,7 @@ requestAnimationFrame(frame);
   .touch #map { top:8px; bottom:auto; width:120px; height:120px; }
 </style>
 <script>
-const TOUCH = {look:true, pause:"KeyP", fireIcon:"🍬", players:[{up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:"Enter", fire:"ShiftRight"}, {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:"Space", fire:"KeyE"}]};
+const TOUCH = {look:true, pause:"KeyP", fireIcon:"🍬", players:[{up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:"Enter", fire:"ShiftRight", special:"Slash"}, {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:"Space", fire:"KeyE", special:"KeyQ"}]};
 window.TPAD = [];
 (function () {
   if (!(matchMedia("(pointer: coarse)").matches || location.search.includes("touch"))) return;
@@ -781,6 +830,7 @@ window.TPAD = [];
       else stick(i, left, w);
       const edge = (n - 1 - col) * w;
       if (keys.jump) button(box, "⤒", keys.jump, {right:"calc(" + edge + "% + 24px)", bottom:"28px", width:"100px", height:"100px"});
+      if (keys.special) button(box, "🎁", keys.special, {right:"calc(" + edge + "% + 30px)", bottom:"150px", width:"84px", height:"84px"});
       if (keys.fire) button(box, C.fireIcon, keys.fire, keys.jump
         ? {right:"calc(" + edge + "% + 136px)", bottom:"96px", width:"84px", height:"84px"}
         : {right:"calc(" + edge + "% + 24px)", bottom:"40px", width:"110px", height:"110px"});
