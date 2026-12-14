@@ -2,7 +2,8 @@
 <html lang="da">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Nisse-gemmeleg</title>
 <style>
   html, body { margin:0; height:100%; overflow:hidden; background:#ffd6f0; font-family:"Segoe UI", sans-serif; color:#fff; }
@@ -40,14 +41,15 @@
   <p id="msg">Saml kattegodbidder i slikverdenen, og gem jer for kattene!<br>Bliver du ramt af et bolsje, bliver du selv til en kat, der skal finde nisser.<br>Hop på de runde vingummier, så flyver du højt op.</p>
   <div class="row" id="players"><button data-v="1">1 spiller</button><button data-v="2" class="on">2 spillere</button></div>
   <div class="row" id="diff"><button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button></div>
-  <table>
+  <table class="kb">
     <tr><td></td><td style="color:#8fdcff">Blå nisse</td><td style="color:#ff9a9a">Rød nisse</td></tr>
     <tr><td>Gå og drej</td><td>Piletaster</td><td>W A S D</td></tr>
     <tr><td>Hop</td><td>Enter</td><td>Mellemrum</td></tr>
     <tr><td>Skyd (som kat)</td><td>Højre Shift</td><td>E</td></tr>
   </table>
+  <p class="tonly">Venstre tommel går, ⤒ hopper, og træk til højre for at kigge rundt. Hold iPad'en på tværs.</p>
   <button id="start">Start!</button>
-  <small>P = pause · M = lyd til/fra · Esc = menu</small>
+  <small class="kb">P = pause · M = lyd til/fra · Esc = menu</small>
 </div>
 <script>
 "use strict";
@@ -343,7 +345,7 @@ function newTreat() {
 
 /* start (eller genstart) en runde: alle spillere er nisser igen */
 function newRound() {
-  players.forEach((p, i) => Object.assign(p, {x:i ? -1.6 : 1.6, z:0, y:0, vy:0, yaw:i ? -.6 : .6, cat:false, safe:4, cool:0, seen:0, walk:0, camD:5.5}));
+  players.forEach((p, i) => Object.assign(p, {x:i ? -1.6 : 1.6, z:0, y:0, vy:0, yaw:i ? -.6 : .6, cam:i ? -.6 : .6, cat:false, safe:4, cool:0, seen:0, walk:0, camD:5.5}));
   cats = [];
   for (let i = 0; i < DIFF[diff].cats; i++) {
     const s = freeSpot(16, players.concat(cats));
@@ -393,8 +395,16 @@ function caught(p) {
 function updatePlayer(p, dt) {
   const maps = numPlayers === 1 ? KEYMAP : [KEYMAP[p.id]];
   const held = name => maps.some(m => [].concat(m[name]).some(k => keys.has(k)));
-  p.yaw += ((held("left") ? 1 : 0) - (held("right") ? 1 : 0)) * 2.7 * dt;
-  const go = (held("up") ? 1 : 0) - (held("down") ? .6 : 0);
+  const turn = ((held("left") ? 1 : 0) - (held("right") ? 1 : 0)) * 2.7 * dt;
+  p.yaw += turn; p.cam += turn;
+  let go = (held("up") ? 1 : 0) - (held("down") ? .6 : 0);
+  const T = window.TPAD && window.TPAD[p.id];
+  if (T) {   // iPad: joysticket går i forhold til kameraet, og træk drejer kameraet
+    p.cam -= T.drag * .008; T.drag = 0;
+    const m = Math.min(1, Math.hypot(T.x, T.y));
+    if (m > .15) { p.yaw = p.cam + Math.atan2(-T.x, -T.y); go = m; }
+    else if (held("fire")) p.yaw = p.cam;
+  }
   p.x += Math.sin(p.yaw) * go * 5.2 * dt; p.z += Math.cos(p.yaw) * go * 5.2 * dt;
   p.walk = go ? p.walk + dt * 11 : 0;
   if (held("jump") && p.ground) { p.vy = 7.4; p.ground = false; tone(520, .09, 0, "sine", .09); }
@@ -598,7 +608,7 @@ function render(dt) {
     let eye, at;
     if (state === "menu") { eye = [Math.sin(time * .12) * 24, 14, Math.cos(time * .12) * 24]; at = [0, 0, 0]; }
     else {
-      const p = players[i], sx = Math.sin(p.yaw), cz = Math.cos(p.yaw);
+      const p = players[i], sx = Math.sin(p.cam), cz = Math.cos(p.cam);
       // ryk kameraet tættere på, hvis der er slik i vejen
       let d = 5.5;
       while (d > 2 && blocked(p.x, p.z, p.x - sx * d, p.z - cz * d, p.y + 2.4)) d -= .25;
@@ -629,7 +639,7 @@ function hud() {
     let near = null, nd = 1e9;
     for (const t of list) { const d = Math.hypot(t.x - p.x, t.z - p.z); if (d < nd) { nd = d; near = t; } }
     if (near && (!p.cat || nd > 9)) {
-      const deg = (p.yaw - Math.atan2(near.x - p.x, near.z - p.z)) * 180 / Math.PI;
+      const deg = (p.cam - Math.atan2(near.x - p.x, near.z - p.z)) * 180 / Math.PI;
       arrow = '<span style="transform:rotate(' + deg.toFixed(0) + 'deg)">⬆</span><br>' + (p.cat ? "nisse" : "godbid");
     }
     el.innerHTML = '<div class="info">' + NAMES[p.id] + " · " + p.score + ' point</div><div class="status">' + status + '</div><div class="arrow">' + arrow + "</div>";
@@ -681,6 +691,105 @@ function frame(t) {
 }
 buildWorld(1);
 requestAnimationFrame(frame);
+</script>
+<style>
+  .touch .kb { display:none !important; }
+  .tonly { display:none; }
+  .touch .tonly { display:block; }
+  .touch, .touch body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+  #pads { position:fixed; inset:0; z-index:1; pointer-events:none; }
+  .zone { position:absolute; top:60px; bottom:0; pointer-events:auto; touch-action:none; }
+  .ring, .knob { position:fixed; border-radius:50%; pointer-events:none; }
+  .ring { width:130px; height:130px; margin:-65px; border:4px solid rgba(255,255,255,.55); background:rgba(30,30,40,.25); }
+  .knob { width:60px; height:60px; margin:-30px; background:rgba(255,255,255,.75); }
+  .idle { opacity:.45; }
+  .tb { position:absolute; pointer-events:auto; touch-action:none; display:flex; align-items:center; justify-content:center; border-radius:50%;
+        border:4px solid rgba(255,255,255,.7); background:rgba(30,30,40,.4); color:#fff; font:800 34px "Segoe UI", sans-serif; }
+  .tb.down { background:rgba(255,255,255,.75); color:#222; }
+  #sys { position:absolute; top:8px; right:8px; display:flex; gap:8px; }
+  #sys .tb { position:static; width:44px; height:44px; font-size:20px; border-radius:12px; border-width:2px; }
+  .touch #map { top:8px; bottom:auto; width:120px; height:120px; }
+</style>
+<script>
+const TOUCH = {look:true, pause:"KeyP", fireIcon:"🍬", players:[{up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight", jump:"Enter", fire:"ShiftRight"}, {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD", jump:"Space", fire:"KeyE"}]};
+window.TPAD = [];
+(function () {
+  if (!(matchMedia("(pointer: coarse)").matches || location.search.includes("touch"))) return;
+  document.documentElement.classList.add("touch");
+  const C = TOUCH;
+  const box = document.createElement("div"); box.id = "pads"; document.body.appendChild(box);
+  const send = (type, code) => dispatchEvent(new KeyboardEvent(type, {code}));
+  const el = (cls, parent, style) => { const d = document.createElement("div"); d.className = cls; Object.assign(d.style, style || {}); parent.appendChild(d); return d; };
+  const capture = (e, z) => { try { z.setPointerCapture(e.pointerId); } catch (err) {} };
+
+  function button(parent, label, code, style) {
+    const b = el("tb", parent, style); b.textContent = label; b.dataset.code = code;
+    const up = () => { if (b.classList.contains("down")) { b.classList.remove("down"); send("keyup", code); } };
+    b.addEventListener("pointerdown", e => { e.preventDefault(); capture(e, b); b.classList.add("down"); send("keydown", code); });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(n, up);
+    b.addEventListener("contextmenu", e => e.preventDefault());
+  }
+
+  /* joystick: dukker op dér, hvor tommelfingeren lander */
+  function stick(i, left, width) {
+    const state = window.TPAD[i], zone = el("zone zstick", box, {left:left + "%", width:width + "%"});
+    const rest = () => [C.maze && left > 0 ? innerWidth - 110 : innerWidth * left / 100 + 110, innerHeight - 110];
+    const ring = el("ring idle", box), knob = el("knob idle", box);
+    let id = null, ox = 0, oy = 0, last = "";
+    const place = (e, x, y) => Object.assign(e.style, {left:x + "px", top:y + "px"});
+    const reset = () => { id = null; last = ""; state.x = state.y = 0; const [x, y] = rest(); place(ring, x, y); place(knob, x, y); ring.classList.add("idle"); knob.classList.add("idle"); };
+    reset();
+    zone.addEventListener("pointerdown", e => {
+      if (id !== null) return;
+      e.preventDefault(); capture(e, zone); id = e.pointerId; ox = e.clientX; oy = e.clientY;
+      place(ring, ox, oy); place(knob, ox, oy); ring.classList.remove("idle"); knob.classList.remove("idle");
+    });
+    zone.addEventListener("pointermove", e => {
+      if (e.pointerId !== id) return;
+      let dx = e.clientX - ox, dy = e.clientY - oy; const l = Math.hypot(dx, dy), max = 60;
+      if (l > max) { dx *= max / l; dy *= max / l; }
+      place(knob, ox + dx, oy + dy); state.x = dx / max; state.y = dy / max;
+      if (C.maze && Math.hypot(state.x, state.y) > .35) {          // i labyrinten bliver joysticket til en retning
+        const wide = Math.abs(state.x) > Math.abs(state.y);
+        const dir = wide ? (state.x > 0 ? "right" : "left") : (state.y > 0 ? "down" : "up");
+        if (dir !== last) { last = dir; send("keydown", C.players[i][dir]); }
+      }
+    });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) zone.addEventListener(n, e => { if (e.pointerId === id) reset(); });
+  }
+
+  /* træk med en finger for at dreje kameraet */
+  function look(i, left, width) {
+    const zone = el("zone zlook", box, {left:left + "%", width:width + "%"});
+    let id = null, x = 0;
+    zone.addEventListener("pointerdown", e => { if (id !== null) return; e.preventDefault(); capture(e, zone); id = e.pointerId; x = e.clientX; });
+    zone.addEventListener("pointermove", e => { if (e.pointerId !== id) return; window.TPAD[i].drag += e.clientX - x; x = e.clientX; });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) zone.addEventListener(n, e => { if (e.pointerId === id) id = null; });
+  }
+
+  let shown = "";
+  function refresh() {
+    const n = state === "menu" ? 0 : (typeof players === "number" ? players : players.length);
+    if (String(n) === shown) return;
+    shown = String(n); box.innerHTML = ""; window.TPAD = [];
+    if (!n) return;
+    for (let i = 0; i < n; i++) {
+      window.TPAD[i] = {x:0, y:0, drag:0};
+      // spiller 2 sidder til venstre, spiller 1 til højre
+      const col = n === 2 ? 1 - i : 0, w = 100 / n, left = col * w, keys = C.players[i];
+      if (C.look) { stick(i, left, w / 2); look(i, left + w / 2, w / 2); }
+      else stick(i, left, w);
+      const edge = (n - 1 - col) * w;
+      if (keys.jump) button(box, "⤒", keys.jump, {right:"calc(" + edge + "% + 24px)", bottom:"28px", width:"100px", height:"100px"});
+      if (keys.fire) button(box, C.fireIcon, keys.fire, keys.jump
+        ? {right:"calc(" + edge + "% + 136px)", bottom:"96px", width:"84px", height:"84px"}
+        : {right:"calc(" + edge + "% + 24px)", bottom:"40px", width:"110px", height:"110px"});
+    }
+    const sys = el("", box); sys.id = "sys";
+    button(sys, "⏸", C.pause); button(sys, "☰", "Escape");
+  }
+  setInterval(refresh, 100);
+})();
 </script>
 </body>
 </html>

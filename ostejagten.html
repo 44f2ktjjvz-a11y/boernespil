@@ -2,7 +2,8 @@
 <html lang="da">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Ostejagten</title>
 <style>
   html, body { margin:0; height:100%; background:#1b1530; color:#fff; font-family:"Segoe UI", sans-serif; }
@@ -35,9 +36,10 @@
     <div class="row" id="diff">
       <button data-v="0" class="on">Let</button><button data-v="1">Mellem</button><button data-v="2">Svær</button>
     </div>
-    <p><b style="color:#6fd3ff">Blå mus:</b> piletasterne &nbsp; <b style="color:#ff8fc7">Lyserød mus:</b> W A S D</p>
-    <button id="start">Start!</button>
-    <small>Mellemrum = pause &nbsp;·&nbsp; M = lyd til/fra &nbsp;·&nbsp; Esc = menu</small>
+    <p class="kb"><b style="color:#6fd3ff">Blå mus:</b> piletasterne &nbsp; <b style="color:#ff8fc7">Lyserød mus:</b> W A S D</p>
+    <p class="tonly">Træk tommelfingeren derhen, musen skal løbe. Hold iPad'en på tværs.</p>
+  <button id="start">Start!</button>
+    <small class="kb">Mellemrum = pause &nbsp;·&nbsp; M = lyd til/fra &nbsp;·&nbsp; Esc = menu</small>
   </div>
 </div>
 <script>
@@ -399,7 +401,10 @@ addEventListener("keydown", e => {
 addEventListener("blur", () => { if (state === "play") state = "pause"; });
 
 function fit() {
-  const s = Math.min((innerWidth - 20) / 760, (innerHeight - 60) / 600);
+  const touch = matchMedia("(pointer: coarse)").matches || location.search.includes("touch");
+  const tall = innerHeight > innerWidth;
+  document.body.style.justifyContent = touch && tall ? "flex-start" : "center";
+  const s = Math.min((innerWidth - (touch && !tall ? 240 : 20)) / 760, (innerHeight - (touch && tall ? 280 : 60)) / 600);
   cv.style.width = 760 * s + "px"; cv.style.height = 600 * s + "px";
 }
 addEventListener("resize", fit);
@@ -413,6 +418,105 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 loadLevel(); fit(); requestAnimationFrame(frame);
+</script>
+<style>
+  .touch .kb { display:none !important; }
+  .tonly { display:none; }
+  .touch .tonly { display:block; }
+  .touch, .touch body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+  #pads { position:fixed; inset:0; z-index:1; pointer-events:none; }
+  .zone { position:absolute; top:60px; bottom:0; pointer-events:auto; touch-action:none; }
+  .ring, .knob { position:fixed; border-radius:50%; pointer-events:none; }
+  .ring { width:130px; height:130px; margin:-65px; border:4px solid rgba(255,255,255,.55); background:rgba(30,30,40,.25); }
+  .knob { width:60px; height:60px; margin:-30px; background:rgba(255,255,255,.75); }
+  .idle { opacity:.45; }
+  .tb { position:absolute; pointer-events:auto; touch-action:none; display:flex; align-items:center; justify-content:center; border-radius:50%;
+        border:4px solid rgba(255,255,255,.7); background:rgba(30,30,40,.4); color:#fff; font:800 34px "Segoe UI", sans-serif; }
+  .tb.down { background:rgba(255,255,255,.75); color:#222; }
+  #sys { position:absolute; top:8px; right:8px; display:flex; gap:8px; }
+  #sys .tb { position:static; width:44px; height:44px; font-size:20px; border-radius:12px; border-width:2px; }
+  .touch #map { top:8px; bottom:auto; width:120px; height:120px; }
+</style>
+<script>
+const TOUCH = {maze:true, pause:"Space", players:[{up:"ArrowUp", down:"ArrowDown", left:"ArrowLeft", right:"ArrowRight"}, {up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD"}]};
+window.TPAD = [];
+(function () {
+  if (!(matchMedia("(pointer: coarse)").matches || location.search.includes("touch"))) return;
+  document.documentElement.classList.add("touch");
+  const C = TOUCH;
+  const box = document.createElement("div"); box.id = "pads"; document.body.appendChild(box);
+  const send = (type, code) => dispatchEvent(new KeyboardEvent(type, {code}));
+  const el = (cls, parent, style) => { const d = document.createElement("div"); d.className = cls; Object.assign(d.style, style || {}); parent.appendChild(d); return d; };
+  const capture = (e, z) => { try { z.setPointerCapture(e.pointerId); } catch (err) {} };
+
+  function button(parent, label, code, style) {
+    const b = el("tb", parent, style); b.textContent = label; b.dataset.code = code;
+    const up = () => { if (b.classList.contains("down")) { b.classList.remove("down"); send("keyup", code); } };
+    b.addEventListener("pointerdown", e => { e.preventDefault(); capture(e, b); b.classList.add("down"); send("keydown", code); });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(n, up);
+    b.addEventListener("contextmenu", e => e.preventDefault());
+  }
+
+  /* joystick: dukker op dér, hvor tommelfingeren lander */
+  function stick(i, left, width) {
+    const state = window.TPAD[i], zone = el("zone zstick", box, {left:left + "%", width:width + "%"});
+    const rest = () => [C.maze && left > 0 ? innerWidth - 110 : innerWidth * left / 100 + 110, innerHeight - 110];
+    const ring = el("ring idle", box), knob = el("knob idle", box);
+    let id = null, ox = 0, oy = 0, last = "";
+    const place = (e, x, y) => Object.assign(e.style, {left:x + "px", top:y + "px"});
+    const reset = () => { id = null; last = ""; state.x = state.y = 0; const [x, y] = rest(); place(ring, x, y); place(knob, x, y); ring.classList.add("idle"); knob.classList.add("idle"); };
+    reset();
+    zone.addEventListener("pointerdown", e => {
+      if (id !== null) return;
+      e.preventDefault(); capture(e, zone); id = e.pointerId; ox = e.clientX; oy = e.clientY;
+      place(ring, ox, oy); place(knob, ox, oy); ring.classList.remove("idle"); knob.classList.remove("idle");
+    });
+    zone.addEventListener("pointermove", e => {
+      if (e.pointerId !== id) return;
+      let dx = e.clientX - ox, dy = e.clientY - oy; const l = Math.hypot(dx, dy), max = 60;
+      if (l > max) { dx *= max / l; dy *= max / l; }
+      place(knob, ox + dx, oy + dy); state.x = dx / max; state.y = dy / max;
+      if (C.maze && Math.hypot(state.x, state.y) > .35) {          // i labyrinten bliver joysticket til en retning
+        const wide = Math.abs(state.x) > Math.abs(state.y);
+        const dir = wide ? (state.x > 0 ? "right" : "left") : (state.y > 0 ? "down" : "up");
+        if (dir !== last) { last = dir; send("keydown", C.players[i][dir]); }
+      }
+    });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) zone.addEventListener(n, e => { if (e.pointerId === id) reset(); });
+  }
+
+  /* træk med en finger for at dreje kameraet */
+  function look(i, left, width) {
+    const zone = el("zone zlook", box, {left:left + "%", width:width + "%"});
+    let id = null, x = 0;
+    zone.addEventListener("pointerdown", e => { if (id !== null) return; e.preventDefault(); capture(e, zone); id = e.pointerId; x = e.clientX; });
+    zone.addEventListener("pointermove", e => { if (e.pointerId !== id) return; window.TPAD[i].drag += e.clientX - x; x = e.clientX; });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) zone.addEventListener(n, e => { if (e.pointerId === id) id = null; });
+  }
+
+  let shown = "";
+  function refresh() {
+    const n = state === "menu" ? 0 : (typeof players === "number" ? players : players.length);
+    if (String(n) === shown) return;
+    shown = String(n); box.innerHTML = ""; window.TPAD = [];
+    if (!n) return;
+    for (let i = 0; i < n; i++) {
+      window.TPAD[i] = {x:0, y:0, drag:0};
+      // spiller 2 sidder til venstre, spiller 1 til højre
+      const col = n === 2 ? 1 - i : 0, w = 100 / n, left = col * w, keys = C.players[i];
+      if (C.look) { stick(i, left, w / 2); look(i, left + w / 2, w / 2); }
+      else stick(i, left, w);
+      const edge = (n - 1 - col) * w;
+      if (keys.jump) button(box, "⤒", keys.jump, {right:"calc(" + edge + "% + 24px)", bottom:"28px", width:"100px", height:"100px"});
+      if (keys.fire) button(box, C.fireIcon, keys.fire, keys.jump
+        ? {right:"calc(" + edge + "% + 136px)", bottom:"96px", width:"84px", height:"84px"}
+        : {right:"calc(" + edge + "% + 24px)", bottom:"40px", width:"110px", height:"110px"});
+    }
+    const sys = el("", box); sys.id = "sys";
+    button(sys, "⏸", C.pause); button(sys, "☰", "Escape");
+  }
+  setInterval(refresh, 100);
+})();
 </script>
 </body>
 </html>
