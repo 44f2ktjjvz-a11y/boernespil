@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Stjerneøerne</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { margin:0; min-height:100%; font-family:"Segoe UI", -apple-system, sans-serif; color:#1d2150; }
+  body { background:linear-gradient(#7fd4ff, #c9f3ff 55%, #2bb3e0 55%, #1b7fc4); background-attachment:fixed; min-height:100vh;
+         -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+  #app { max-width:900px; margin:0 auto; padding:12px 14px 40px; text-align:center; }
+  h1 { font-size:46px; margin:8px 0; color:#fff; text-shadow:0 4px 0 #1b6aa8; }
+  h2 { margin:6px 0 10px; }
+  .card { background:#fff; border-radius:24px; padding:16px; margin:12px 0; box-shadow:0 6px 0 rgba(20,60,110,.25); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; align-items:center; }
+  button { font:800 20px "Segoe UI", -apple-system, sans-serif; border:0; border-radius:18px; padding:12px 20px; background:#ffd23f; color:#1d2150;
+           box-shadow:0 5px 0 #c99a12; cursor:pointer; }
+  button:active { transform:translateY(3px); box-shadow:0 2px 0 #c99a12; }
+  button.blue { background:#5b7cfa; color:#fff; box-shadow:0 5px 0 #3550b8; }
+  button.green { background:#35c46a; color:#fff; box-shadow:0 5px 0 #23874a; }
+  button.white { background:#fff; box-shadow:0 5px 0 #b8c6e0; }
+  button.on { outline:5px solid #ff5fa2; }
+  button:disabled { opacity:.35; }
+  input { font:800 24px "Segoe UI", sans-serif; text-align:center; border:4px solid #5b7cfa; border-radius:16px; padding:8px; width:260px; max-width:90%; }
+  .top { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .pill { background:#fff; border-radius:99px; padding:8px 16px; font-weight:800; font-size:19px; box-shadow:0 4px 0 rgba(20,60,110,.2); }
+  .world { border-radius:26px; padding:10px 8px 18px; margin:16px 0; color:#fff; box-shadow:0 8px 0 rgba(20,60,110,.3); }
+  .world h2 { text-shadow:0 2px 0 rgba(0,0,0,.35); }
+  .path { display:flex; justify-content:center; gap:10px; flex-wrap:wrap; }
+  .level { width:92px; height:100px; padding:4px; font-size:30px; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .level:nth-child(even) { margin-top:22px; }
+  .level small { font-size:15px; }
+  .level.next { animation:bob 1s ease-in-out infinite alternate; }
+  @keyframes bob { to { transform:translateY(-10px) scale(1.06); } }
+  .avatar { position:relative; display:inline-block; font-size:52px; line-height:1.1; }
+  .avatar .hat { position:absolute; left:50%; top:-.45em; transform:translateX(-50%); font-size:.62em; }
+  .avatar .pet { position:absolute; right:-.62em; bottom:-.05em; font-size:.55em; }
+  .track { position:relative; height:84px; margin:14px 26px 0; }
+  .track::before { content:""; position:absolute; left:0; right:0; bottom:10px; height:12px; border-radius:9px; background:#e8d6a8; }
+  .runner { position:absolute; bottom:12px; transform:translateX(-50%); transition:left .6s cubic-bezier(.3,1.8,.5,1); }
+  .goal { position:absolute; right:-24px; bottom:12px; font-size:46px; }
+  .boss { font-size:96px; line-height:1.1; animation:bob 1.2s ease-in-out infinite alternate; }
+  .boss.hit { animation:shake .5s; }
+  .hp { height:18px; width:260px; margin:4px auto; background:#ddd; border-radius:9px; overflow:hidden; }
+  .hp div { height:100%; background:#ff4d6d; transition:width .5s; }
+  .q { font-size:26px; font-weight:800; margin:6px 0; }
+  .big { font-size:54px; font-weight:800; margin:10px 0; line-height:1.35; word-break:break-word; }
+  .text { font-size:24px; line-height:1.7; text-align:left; background:#fff7dd; border-radius:16px; padding:14px 18px; max-width:700px; margin:8px auto; }
+  .opts { display:flex; flex-wrap:wrap; gap:14px; justify-content:center; margin:14px 0 6px; }
+  .opts button { min-width:120px; font-size:30px; padding:16px 22px; }
+  .opts button.right { background:#35c46a; color:#fff; }
+  .opts button.wrong { animation:shake .5s; background:#ff8a8a; }
+  @keyframes shake { 25% { transform:translateX(-10px); } 75% { transform:translateX(10px); } }
+  .slot { min-width:54px; min-height:60px; border-bottom:6px solid #5b7cfa; font-size:34px; font-weight:800; display:inline-block; padding:0 6px; }
+  .feedback { min-height:34px; font-size:23px; font-weight:800; }
+  .hintbox { background:#e7f0ff; border-radius:16px; padding:12px; font-size:22px; margin:8px auto; max-width:700px; }
+  .confetti { position:fixed; top:-20px; width:12px; height:16px; z-index:9; pointer-events:none; animation:fall linear forwards; }
+  @keyframes fall { to { transform:translateY(110vh) rotate(720deg); } }
+  .stars { font-size:60px; }
+  table { margin:0 auto; border-collapse:collapse; font-size:22px; font-weight:700; }
+  td, th { padding:8px 14px; border-bottom:2px solid #e3e8f5; }
+  .shop button { width:118px; font-size:40px; }
+  .shop small { display:block; font-size:15px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+const app = document.getElementById("app");
+const rnd = n => Math.random() * n | 0;
+const int = (a, b) => a + rnd(b - a + 1);
+const pick = a => a[rnd(a.length)];
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const some = (a, n, not = []) => shuffle(a.filter(x => !not.includes(x))).slice(0, n);
+/* tal-svar med to eller tre troværdige forkerte */
+function numberChoices(right, spread = [1, 2, 10], n = 4) {
+  const set = new Set([right]);
+  for (let i = 0; i < 60 && set.size < n; i++) { const v = right + pick(spread) * pick([-1, 1]); if (v >= 0) set.add(v); }
+  for (let v = right + 1; set.size < n; v++) set.add(v);
+  return shuffle([...set]).map(String);
+}
+/* opgave: {fag, q (instruktion), show (html), options, answer, hint, explain} eller tiles + answer (liste) */
+const choice = (fag, q, show, answer, wrong, hint, extra = {}) => ({fag, q, show, options:shuffle([String(answer), ...wrong.map(String)]), answer:String(answer), hint, ...extra});
+const big = t => '<div class="big">' + t + "</div>";
+
+/* ================= DANSK, 1. klasse ================= */
+const WORDS = [["kat","🐱"],["hus","🏠"],["sol","☀️"],["bil","🚗"],["bog","📕"],["ko","🐮"],["gris","🐷"],["fisk","🐟"],["and","🦆"],["æg","🥚"],["is","🍦"],["bus","🚌"],["mus","🐭"],["hund","🐶"],["ost","🧀"],["sko","👟"],["hat","🎩"],["ur","⌚"],["bi","🐝"],["træ","🌳"],["båd","⛵"],["løve","🦁"],["abe","🐵"],["banan","🍌"],["æble","🍎"],["måne","🌙"],["ræv","🦊"],["frø","🐸"],["ske","🥄"],["nøgle","🔑"],["kage","🍰"],["hest","🐴"],["får","🐑"]];
+const ABC = "abcdefghijklmnoprstuvyæøå".split("");
+const sound = w => "Sig ordet langsomt: " + w.split("").join(" – ");
+const D1 = {
+  picToWord(t) {
+    const [w, e] = pick(WORDS.filter(([w]) => w.length <= 3 + t));
+    const near = WORDS.map(x => x[0]).filter(o => o !== w && (o[0] === w[0] || o.slice(1) === w.slice(1)));
+    const wrong = some(near, 2);
+    wrong.push(...some(WORDS.map(x => x[0]), 2 - wrong.length, [w, ...wrong]));
+    return choice("dansk", "Hvilket ord passer til billedet?", big(e), w, wrong, "Ordet starter med bogstavet " + w[0].toUpperCase() + ".", {speak:w});
+  },
+  wordToPic(t) {
+    const [w, e] = pick(WORDS.filter(([w]) => w.length <= 3 + t));
+    return choice("dansk", "Læs ordet. Hvilket billede passer?", big(w), e, some(WORDS.map(x => x[1]), 2, [e]), sound(w), {speak:w});
+  },
+  firstLetter() {
+    const [w, e] = pick(WORDS);
+    return choice("dansk", "Hvilket bogstav starter ordet med?", big(e), w[0], some(ABC, 3, [w[0]]), "Sig navnet på tingen højt og lyt til den første lyd.", {speak:w});
+  },
+  missing(t) {
+    const [w, e] = pick(WORDS.filter(([w]) => w.length >= 3 && w.length <= 3 + t));
+    const i = rnd(w.length), vowels = "aeiouyæøå".split(""), pool = vowels.includes(w[i]) ? vowels : ABC.filter(c => !vowels.includes(c));
+    return choice("dansk", "Hvilket bogstav mangler?", big(e + "<br>" + w.slice(0, i) + "_" + w.slice(i + 1)), w[i], some(pool, 2, [w[i]]), "Sig ordet langsomt og lyt efter alle lydene.", {speak:w});
+  },
+  rhyme() {
+    const pairs = [["hus","mus"],["kat","hat"],["sol","stol"],["ko","sko"],["bil","pil"],["hest","fest"],["bog","tog"],["fisk","disk"]];
+    const [a, b] = shuffle(pick(pairs));
+    return choice("dansk", "Hvilket ord rimer på dette ord?", big(a), b, some(["æble","træ","hund","kage","måne","løve","gris","frø","nøgle","banan"], 2), "Ord der rimer, lyder ens til sidst. Lyt til slutningen af " + a + ".", {speak:a});
+  },
+  build(t) {
+    const [w, e] = pick(WORDS.filter(([w]) => w.length >= 3 && w.length <= 2 + t));
+    return {fag:"dansk", q:"Byg ordet til billedet", show:big(e), tiles:shuffle(w.split("")), answer:w.split(""), join:"", hint:"Første bogstav er " + w[0].toUpperCase() + ".", speak:w};
+  },
+  sentence() {
+    const [s, q, a, ...w] = pick([
+      ["Katten sover på stolen.","Hvem sover?","katten","hunden","musen"],
+      ["Ida har en rød bold.","Hvilken farve har bolden?","rød","blå","grøn"],
+      ["Far laver mad i køkkenet.","Hvor er far?","i køkkenet","i haven","i bilen"],
+      ["Hunden løber efter bolden.","Hvad løber hunden efter?","bolden","katten","bilen"],
+      ["Emil spiser et stort æble.","Hvad spiser Emil?","et æble","en is","en kage"],
+      ["Fuglen sidder i træet.","Hvor sidder fuglen?","i træet","på taget","i vandet"],
+      ["Mor læser en bog i sofaen.","Hvad læser mor?","en bog","et brev","en avis"],
+      ["Oscar har to små fisk.","Hvor mange fisk har Oscar?","to","tre","fem"],
+      ["Det regner, så Sofie tager støvler på.","Hvorfor tager Sofie støvler på?","det regner","det sner","solen skinner"],
+      ["Bussen kører hen til skolen.","Hvor kører bussen hen?","til skolen","til stranden","til byen"],
+      ["Grisen ruller sig i mudderet.","Hvem ruller sig?","grisen","koen","hesten"],
+      ["Om natten kan man se månen.","Hvornår kan man se månen her?","om natten","om morgenen","til frokost"]]);
+    return choice("dansk", q, '<div class="text">' + s + "</div>", a, w, "Læs sætningen en gang til og peg på hvert ord med fingeren.", {speak:s, speakQ:true});
+  }
+};
+
+/* ================= DANSK, 4. klasse ================= */
+const TEXTS = [
+  ["Freja havde sparet op i tre måneder. Hver lørdag lagde hun sine lommepenge i en gammel kakaodåse. Da dåsen var fuld, gik hun direkte hen til cykelhandleren.", [["Hvor gemte Freja sine penge?","i en kakaodåse","i en sparegris","under sengen"],["Hvad ville Freja nok købe?","en cykel","en kakao","en hundehvalp"]]],
+  ["Blæksprutten har tre hjerter og blåt blod. Den kan skifte farve på et øjeblik for at gemme sig. Hvis den bliver angrebet, kan den sprøjte sort blæk ud og svømme væk.", [["Hvor mange hjerter har en blæksprutte?","tre","et","otte"],["Hvorfor skifter den farve?","for at gemme sig","for at sove","for at få mad"]]],
+  ["Da Malik vågnede, var hele haven hvid. Han skyndte sig i flyverdragten uden at spise morgenmad. Hans mor råbte efter ham, men han var allerede ude ad døren.", [["Hvorfor var haven hvid?","det havde sneet","den var blevet malet","der lå vasketøj"],["Hvordan havde Malik det nok?","ivrig","træt","bange"]]],
+  ["I gamle dage brugte sømænd stjernerne til at finde vej. Nordstjernen var særlig vigtig, fordi den altid står mod nord. I dag bruger skibe mest GPS.", [["Hvorfor var Nordstjernen vigtig?","den står altid mod nord","den er grøn","den kan kun ses om dagen"],["Hvad bruger skibe mest i dag?","GPS","stjerner","fyrtårne alene"]]],
+  ["Klassen skulle på tur til skoven, men bussen kom ikke. Læreren ringede tre gange. Til sidst besluttede de at gå, selvom det tog en hel time.", [["Hvad var problemet?","bussen kom ikke","det regnede","læreren var syg"],["Hvordan kom de til skoven?","de gik","de cyklede","de tog toget"]]],
+  ["Pindsvinet sover det meste af vinteren. Inden da spiser det sig tykt i biller, orme og snegle. Fedtet på kroppen holder det i live, til foråret kommer.", [["Hvorfor spiser pindsvinet så meget før vinteren?","fedtet holder det i live","for at blive hurtigere","for at få flere pigge"],["Hvad spiser pindsvinet ikke ifølge teksten?","gulerødder","orme","snegle"]]],
+  ["Noah kiggede på uret for femte gang. Hans ben ville ikke sidde stille, og han havde ondt i maven. Om ti minutter skulle han spille sin første koncert.", [["Hvordan har Noah det?","nervøs","sulten","kedsom"],["Hvad skal Noah?","spille koncert","til tandlæge","spille fodbold"]]],
+  ["Vikingerne sejlede langt med deres lange, smalle skibe. Skibene kunne både sejle på det åbne hav og op ad lave floder. Derfor kunne vikingerne dukke op, hvor ingen ventede dem.", [["Hvad var smart ved skibene?","de kunne sejle på lave floder","de kunne flyve","de havde motor"],["Hvordan var skibene formet?","lange og smalle","runde og brede","korte og høje"]]]
+];
+const D4 = {
+  reading(t, used) {
+    const [text, qs] = pick(TEXTS.filter(x => !used.has(x[0])).concat([])) || pick(TEXTS);
+    used.add(text);
+    const [q, a, ...w] = pick(qs);
+    return choice("dansk", q, '<div class="text">' + text + "</div>", a, w, "Læs teksten igen og led efter ordene fra spørgsmålet. Nogle gange skal man læse mellem linjerne.", {speak:text, speakQ:true});
+  },
+  synonym() {
+    const [w, a, ...x] = pick([["glad","munter","vred","træt"],["stor","kæmpemæssig","lille","smal"],["hurtig","rask","langsom","tung"],["bange","forskrækket","modig","sulten"],["klog","begavet","høj","dum"],["begynde","starte","slutte","vente"],["kigge","se","lytte","lugte"],["flot","smuk","grim","kedelig"],["svær","vanskelig","nem","sjov"],["vred","gal","rolig","glad"],["pludselig","uventet","langsomt","ofte"],["modig","tapper","genert","træt"]]);
+    return choice("dansk", "Hvilket ord betyder næsten det samme?", big(w), a, x, "Prøv at bytte ordet ud i en sætning. Hvilket ord giver samme mening som " + w + "?");
+  },
+  antonym() {
+    const [w, a, ...x] = pick([["høj","lav","lang","stor"],["varm","kold","lun","våd"],["åben","lukket","bred","tom"],["tidlig","sen","hurtig","ny"],["tung","let","tyk","hård"],["modig","bange","stærk","sej"],["ren","beskidt","pæn","tør"],["larmende","stille","høj","vild"],["rig","fattig","glad","fin"],["bred","smal","flad","lang"]]);
+    return choice("dansk", "Hvad er det modsatte af dette ord?", big(w), a, x, "Tænk: hvis noget ikke er " + w + ", hvad er det så?");
+  },
+  wordClass() {
+    const c = {navneord:["hund","stol","skole","vindue","cykel","lærer","ø","taske"], udsagnsord:["løbe","hoppe","spise","synge","sove","skrive","grine","klatre"], tillægsord:["rød","sulten","hurtig","blød","sjov","kold","lille","sur"]};
+    const k = pick(Object.keys(c)), w = pick(c[k]);
+    return choice("dansk", "Hvilken slags ord er det?", big(w), k, Object.keys(c).filter(x => x !== k), "Navneord er ting og personer (man kan sætte en/et foran). Udsagnsord er noget man gør (at …). Tillægsord fortæller, hvordan noget er.");
+  },
+  compound() {
+    const [a, b, ...x] = pick([["fod","bold","bær","hul"],["tand","børste","mand","sikke"],["sne","mand","hul","mærke"],["regn","bue","bær","tårn"],["sol","sikke","børste","klæde"],["jord","bær","mærke","klæde"],["bog","mærke","bue","børste"],["fyr","tårn","bær","klæde"],["hånd","klæde","bue","sikke"],["nøgle","hul","bær","sikke"]]);
+    return choice("dansk", "Hvilket ord kan sættes bagefter, så det bliver ét rigtigt ord?", big(a + " + ?"), b, x, "Sig " + a + " sammen med hvert af ordene. Hvilket har du hørt før?");
+  },
+  grammar() {
+    const [s, a, b] = pick([["Han ___ meget hurtigt.","løber","løbe"],["Jeg kan godt ___.","svømme","svømmer"],["Vi vil ___ en kage.","bage","bager"],["Mor ___ avisen lige nu.","læser","læse"],["Hun ___ en sang hver aften.","synger","synge"],["Vil du ___ med mig?","lege","leger"],["Peter ___ i skole hver dag.","cykler","cykle"],["Katten ___ og sover på sofaen.","ligger","lægger"],["Jeg ___ bogen på bordet.","lægger","ligger"],["Koppen er lavet ___ glas.","af","ad"],["De gik en tur hen ___ vejen.","ad","af"],["___ sød at hjælpe mig.","Vær","Hver"],["Vi træner ___ mandag.","hver","vær"],["Han prøver at ___ på et ben.","hoppe","hopper"]]);
+    return choice("dansk", "Hvilket ord passer i sætningen?", big(s.replace("___", "_____")), a, [b], /r$/.test(a) !== /r$/.test(b) && !["Vær","Hver","vær","hver"].includes(a) ? "Prøv med \"spise\" eller \"spiser\" på samme plads. Kan du høre, om der skal r på?" : "Læs sætningen højt med hvert ord. Tænk over, hvad ordet betyder her.");
+  },
+  spelling() {
+    const [a, ...x] = pick([["cykel","sykkel","cykkel"],["måske","måsge","måskke"],["interessant","interesant","intressant"],["pludselig","plusselig","pludseli"],["rigtig","rigti","rigdig"],["fordi","fordig","forrdi"],["aldrig","aldri","alddrig"],["kærlighed","kærlihed","kærlighd"],["sjov","sjow","sjuv"],["selvfølgelig","selføligelig","selvfølglig"],["mærkelig","mærkli","merkelig"],["egentlig","egenli","ejentlig"]]);
+    return choice("dansk", "Hvilket ord er stavet rigtigt?", big("✏️"), a, x, "Sig ordet langsomt, stavelse for stavelse. Pas på stumme bogstaver.");
+  },
+  order() {
+    const s = pick(["Hunden løber efter den røde bold.","Min søster spiller fodbold hver tirsdag.","Vi skal på ferie til sommer.","Læreren læser en spændende historie højt.","Den lille kat klatrede op i træet.","I morgen bager vi boller i skolen.","Drengen glemte sin madpakke i bussen."]).split(" ");
+    return {fag:"dansk", q:"Sæt ordene i den rigtige rækkefølge", show:"", tiles:shuffle(s), answer:s, join:" ", hint:"Sætningen starter med ordet \"" + s[0] + "\" (stort bogstav) og slutter med ordet med punktum."};
+  }
+};
+
+/* ================= MATEMATIK ================= */
+const dots = n => '<span style="font-size:22px;letter-spacing:2px">' + Array.from({length:n}, (_, i) => (i % 10 < 5 ? "🔵" : "🔴") + (i % 5 === 4 ? "&nbsp;&nbsp;" : "")).join("") + "</span>";
+const FRUIT = ["🍎","🍓","🐟","⭐","🎈","🐞","🍪","🚗"];
+function clock(h, m) {
+  const hand = (deg, len, w) => '<line x1="60" y1="60" x2="' + (60 + Math.sin(deg * Math.PI / 180) * len) + '" y2="' + (60 - Math.cos(deg * Math.PI / 180) * len) + '" stroke="#1d2150" stroke-width="' + w + '" stroke-linecap="round"/>';
+  let nums = ""; for (let i = 1; i <= 12; i++) nums += '<text x="' + (60 + Math.sin(i * Math.PI / 6) * 46) + '" y="' + (64 - Math.cos(i * Math.PI / 6) * 46) + '" font-size="11" font-weight="800" text-anchor="middle">' + i + "</text>";
+  return '<svg viewBox="0 0 120 120" width="200" height="200"><circle cx="60" cy="60" r="57" fill="#fff" stroke="#5b7cfa" stroke-width="5"/>' + nums + hand((h % 12) * 30 + m / 2, 27, 6) + hand(m * 6, 40, 3.5) + "</svg>";
+}
+const clockName = (h, m) => { const n = (h % 12) + 1; return m === 0 ? "klokken " + h : m === 30 ? "halv " + n : m === 15 ? "kvart over " + h : "kvart i " + n; };
+const M1 = {
+  count(t) {
+    const n = int(3, [8, 12, 15, 20][t]), e = pick(FRUIT);
+    return choice("mat", "Tæl " + e + ". Hvor mange er der?", '<div style="font-size:34px;max-width:420px;margin:auto">' + (e + " ").repeat(n) + "</div>", n, numberChoices(n, [1, 2]).filter(x => x !== String(n)).slice(0, 2), "Tryk fingeren på en ad gangen og tæl højt. Tæl dem i grupper på 5.");
+  },
+  add(t) {
+    const max = [6, 10, 15, 20][t], a = int(1, max - 1), b = int(1, max - a);
+    return choice("mat", "Læg sammen", big(a + " + " + b + " = ?"), a + b, numberChoices(a + b, [1, 2]).filter(x => x !== String(a + b)).slice(0, 2), "Tæl prikkerne:<br>" + dots(a) + " &nbsp;og&nbsp; " + dots(b));
+  },
+  sub(t) {
+    const max = [6, 10, 15, 20][t], a = int(2, max), b = int(1, a - 1);
+    return choice("mat", "Træk fra", big(a + " − " + b + " = ?"), a - b, numberChoices(a - b, [1, 2]).filter(x => x !== String(a - b)).slice(0, 2), "Der er " + a + " prikker. Hold fingeren over " + b + " af dem, og tæl resten:<br>" + dots(a));
+  },
+  friends() {
+    const a = int(1, 9);
+    return choice("mat", "Tiervenner: hvad mangler for at få 10?", big(a + " + ? = 10"), 10 - a, numberChoices(10 - a, [1, 2]).filter(x => x !== String(10 - a)).slice(0, 2), "Du har " + a + " fingre oppe. Hvor mange er nede?<br>" + dots(a));
+  },
+  biggest(t) {
+    const max = [10, 20, 50, 100][t], set = some(Array.from({length:max}, (_, i) => i + 1), 3), a = Math.max(...set);
+    return choice("mat", "Hvilket tal er størst?", big("🏆"), a, set.filter(x => x !== a), "Det største tal kommer sidst, når man tæller.");
+  },
+  sequence(t) {
+    const step = pick([[1], [1, 2], [2, 5], [2, 5, 10]][t]), s = int(1, 9) * (step > 2 ? step : 1), seq = [0, 1, 2, 3].map(i => s + i * step);
+    return choice("mat", "Hvilket tal kommer nu?", big(seq.join(", ") + ", ?"), s + 4 * step, numberChoices(s + 4 * step, [1, 2, step]).filter(x => x !== String(s + 4 * step)).slice(0, 2), "Se hvor meget tallene vokser hver gang.");
+  },
+  clock(t) {
+    const h = int(1, 12), m = t >= 3 ? pick([0, 30]) : 0, a = clockName(h, m);
+    const wrong = some(Array.from({length:12}, (_, i) => clockName(i + 1, m)), 2, [a]);
+    return choice("mat", "Hvad er klokken?", clock(h, m), a, wrong, "Den korte viser viser timen. Den lange viser minutterne: peger den på 12, er det hel time, peger den på 6, er det halv.");
+  }
+};
+let allowTimes = false;
+const M4 = {
+  add(t) {
+    const top = [60, 200, 900, 5000][t], a = int(top / 5 | 0, top), b = int(top / 10 | 0, top);
+    return choice("mat", "Læg sammen", big(a + " + " + b + " = ?"), a + b, numberChoices(a + b, [1, 10, 100]).filter(x => x !== String(a + b)).slice(0, 3), "Del det op: læg først hundrederne sammen, så tierne og til sidst enerne.");
+  },
+  sub(t) {
+    const top = [80, 250, 900, 5000][t], a = int(top / 2 | 0, top), b = int(top / 10 | 0, a - 1);
+    return choice("mat", "Træk fra", big(a + " − " + b + " = ?"), a - b, numberChoices(a - b, [1, 10, 100]).filter(x => x !== String(a - b)).slice(0, 3), "Træk først de store tal fra (hundreder), så tierne og enerne. Du kan også tælle op fra " + b + " til " + a + ".");
+  },
+  missing(t) {
+    const top = [40, 100, 500, 1000][t], a = int(5, top), c = a + int(5, top);
+    return choice("mat", "Hvilket tal mangler?", big(a + " + ? = " + c), c - a, numberChoices(c - a, [1, 10, 2]).filter(x => x !== String(c - a)).slice(0, 3), "Regn baglæns: " + c + " − " + a + ".");
+  },
+  story(t) {
+    const k = [1, 3, 8, 15][t], a = int(12, 30) * k, b = int(3, 11) * k, c = int(2, 9) * k;
+    const [text, v, hint] = pick([
+      ["Sofie har " + a + " klistermærker. Hun giver " + b + " væk og får " + c + " nye. Hvor mange har hun nu?", a - b + c, "Først væk (minus), så nye (plus)."],
+      ["I en bus sidder " + a + " personer. " + b + " står af, og " + c + " står på. Hvor mange er der nu?", a - b + c, "Stå af er minus, stå på er plus."],
+      ["Oliver har " + a + " kr. Han køber en bog til " + b + " kr. og en is til " + c + " kr. Hvor mange penge har han tilbage?", a - b - c, "Læg de to priser sammen først, og træk dem så fra."],
+      ["Klasse A har samlet " + a + " flasker, og klasse B har samlet " + b + " færre. Hvor mange har de i alt?", a + a - b, "Find først, hvor mange klasse B har."]].filter(x => x[1] >= 0));
+    return choice("mat", "Regnehistorie", '<div class="text">' + text + "</div>", v, numberChoices(v, [1, 2, 10, b]).filter(x => x !== String(v)).slice(0, 3), hint, {speak:text, speakQ:true});
+  },
+  clock(t) {
+    const h = int(1, 12), ms = t < 1 ? [0, 30] : [0, 15, 30, 45], m = pick(ms), a = clockName(h, m);
+    const wrong = some([clockName(h, (m + 30) % 60), clockName(h % 12 + 1, m), clockName((h + 10) % 12 + 1, m), clockName(h, (m + 15) % 60)], 3, [a]);
+    return choice("mat", "Hvad er klokken?", clock(h, m), a, wrong, "Lang viser på 3 = kvart over. På 6 = halv (mod næste time). På 9 = kvart i.");
+  },
+  money(t) {
+    const coins = Array.from({length:3 + t}, () => pick([1, 2, 5, 10, 20].slice(0, 3 + Math.min(t, 2)))), sum = coins.reduce((a, b) => a + b, 0);
+    const show = coins.map(c => '<span style="display:inline-block;width:74px;height:74px;line-height:68px;margin:5px;border-radius:50%;border:4px solid #b88a1c;background:#ffd95a;font-size:24px;font-weight:800">' + c + " kr</span>").join("");
+    return choice("mat", "Hvor mange penge er der i alt?", "<div>" + show + "</div>", sum + " kr", numberChoices(sum, [1, 2, 5]).filter(x => x !== String(sum)).slice(0, 3).map(x => x + " kr"), "Start med de største mønter og læg de små til bagefter.");
+  },
+  sequence(t) {
+    const step = pick([[3, 5], [4, 6, 9], [11, 15, 25], [50, 99, 125]][t]), down = t > 1 && rnd(2), s = down ? int(6, 9) * step : int(2, 30);
+    const seq = [0, 1, 2, 3].map(i => s + (down ? -i : i) * step), a = s + (down ? -4 : 4) * step;
+    return choice("mat", "Hvilket tal kommer nu?", big(seq.join(", ") + ", ?"), a, numberChoices(a, [1, 2, step]).filter(x => x !== String(a)).slice(0, 3), "Find forskellen mellem to tal ved siden af hinanden.");
+  },
+  times(t) {
+    const a = pick([[2, 5, 10], [2, 3, 4, 5, 10], [3, 4, 6, 7], [6, 7, 8, 9]][t]), b = int(2, 9);
+    if (t >= 2 && rnd(2)) return choice("mat", "Del ligeligt", big(a * b + " : " + a + " = ?"), b, numberChoices(b, [1, 2]).filter(x => x !== String(b)).slice(0, 3), "Hvor mange gange går " + a + " op i " + a * b + "? Tæl i " + a + "-tabellen.");
+    return choice("mat", "Gange", big(a + " · " + b + " = ?"), a * b, numberChoices(a * b, [1, a, 2]).filter(x => x !== String(a * b)).slice(0, 3), a + " · " + b + " er " + b + " lagt sammen " + a + " gange.");
+  }
+};
+
+/* ================= LOGIK ================= */
+const GROUPS = [["🐶","🐱","🐭","🐮","🐷","🐴"],["🍎","🍌","🍓","🍇","🍐","🍉"],["🚗","🚌","🚲","✈️","🚂","🚜"],["⚽","🏀","🎾","🏈","🏐","🥎"],["👕","👖","🧦","🧥","👗","🧤"]];
+const L1 = {
+  pattern(t) {
+    const [a, b, c] = some(["🔴","🔵","🟢","🟡","⭐","❤️","🌙","🍀"], 3);
+    const unit = pick([[[a, b]], [[a, b], [a, a, b]], [[a, a, b], [a, b, c]], [[a, b, c], [a, b, b, c]]][t]);
+    const seq = Array.from({length:unit.length * 2 + 1}, (_, i) => unit[i % unit.length]), ans = unit[seq.length % unit.length];
+    return choice("logik", "Hvad kommer nu i mønsteret?", '<div style="font-size:42px">' + seq.join(" ") + " ❓</div>", ans, [a, b, c].filter(x => x !== ans), "Sig mønsteret højt. Hvornår begynder det forfra?");
+  },
+  odd() {
+    const [g, h] = some(GROUPS, 2), odd = pick(h);
+    return choice("logik", "Hvem passer ikke ind?", big("🔍"), odd, some(g, 3), "Tre af dem hører til samme slags. Hvilken slags?");
+  }
+};
+const L4 = {
+  pattern(t) {
+    const a = int(1, 9), d = int(2, 4 + t * 2);
+    const [seq, ans, hint] = pick([
+      (() => { const s = [a]; for (let i = 1; i < 6; i++) s.push(s[i - 1] + d + i - 1); return [s.slice(0, 5), s[5], "Forskellen mellem tallene vokser med 1 hver gang."]; })(),
+      (() => { const s = [a * 2]; for (let i = 1; i < 6; i++) s.push(i % 2 ? s[i - 1] + d + 3 : s[i - 1] - 2); return [s.slice(0, 5), s[5], "Der er to regler, som skiftes: først plus, så minus."]; })(),
+      (() => { const s = [a, a + d]; for (let i = 2; i < 6; i++) s.push(s[i - 1] + s[i - 2]); return [s.slice(0, 5), s[5], "Prøv at lægge to tal ved siden af hinanden sammen."]; })()
+    ].slice(0, t < 1 ? 1 : 3));
+    return choice("logik", "Knæk talkoden: hvad kommer nu?", big(seq.join(", ") + ", ?"), ans, numberChoices(ans, [1, 2, d]).filter(x => x !== String(ans)).slice(0, 3), hint);
+  },
+  balance(t) {
+    const [x, y, z] = some(["🍎","🍌","🍓","🍐","🥝"], 3), a = int(2, 5 + t * 4), b = int(1, 5 + t * 4), c = int(1, 9);
+    const hard = t >= 2;
+    const show = x + " + " + x + " = " + 2 * a + "<br>" + x + " + " + y + " = " + (a + b) + "<br>" + (hard ? y + " + " + z + " = " + (b + c) + "<br>" + z + " = ?" : y + " = ?");
+    const ans = hard ? c : b;
+    return choice("logik", "Frugtgåden", big(show), ans, numberChoices(ans, [1, 2, 3]).filter(v => v !== String(ans)).slice(0, 3), "Start med øverste linje: to ens frugter. Hvad er én " + x + " værd?");
+  },
+  riddle() {
+    const [q, a, ...w] = pick([
+      ["Anna er højere end Bo. Bo er højere end Carl. Hvem er lavest?","Carl","Anna","Bo"],
+      ["Liv løber hurtigere end Max. Ida løber hurtigere end Liv. Hvem løber hurtigst?","Ida","Liv","Max"],
+      ["I går var det mandag. Hvilken dag er det i morgen?","onsdag","tirsdag","torsdag"],
+      ["Tre katte har hver sin plads: ved vinduet, ved døren og på sofaen. Mis sidder ved døren. Rex sidder ikke ved vinduet. Hvor sidder Rex?","på sofaen","ved vinduet","ved døren"],
+      ["En snegl kravler 3 meter op ad en mur om dagen og glider 1 meter ned om natten. Hvor højt er den efter to dage og to nætter?","4 meter","6 meter","2 meter"],
+      ["I en mørk skuffe ligger mange røde og mange blå sokker. Hvor mange skal du mindst tage for at være sikker på at få to ens?","3","2","4"],
+      ["Hvis alle blip er blop, og Fido er en blip, hvad er Fido så?","en blop","en blup","ingen af delene"]].slice());
+    return choice("logik", "Tænk dig godt om", '<div class="text">' + q + "</div>", a, w, "Tegn det eventuelt på et stykke papir, en oplysning ad gangen.", {speak:q, speakQ:true});
+  },
+  odd() {
+    const [odd, ...g] = pick([["gulerod","æble","banan","pære"],["delfin","ørn","spurv","ugle"],["trekant","rød","blå","gul"],["17","10","20","40"],["stol","hammer","sav","skruetrækker"],["Sverige","København","Oslo","Berlin"],["måned","mandag","fredag","søndag"],["9","2","4","8"]]);
+    return choice("logik", "Hvem passer ikke ind?", big("🔍"), odd, g, "Find det, som tre af dem har til fælles.");
+  }
+};
+
+/* ================= baner og verdener ================= */
+const WORLDS = [
+  {name:"🌴 Junglen", color:"linear-gradient(135deg,#2fae5f,#8ad14a)", boss:"🐲", bossName:"Jungledragen"},
+  {name:"🌊 Koralhavet", color:"linear-gradient(135deg,#1c8fd6,#46d6d0)", boss:"🐙", bossName:"Kæmpeblæksprutten"},
+  {name:"🚀 Rumstationen", color:"linear-gradient(135deg,#463a9e,#9457d6)", boss:"👾", bossName:"Rumrøveren"},
+  {name:"🍭 Slikbjerget", color:"linear-gradient(135deg,#e2559a,#ffa45c)", boss:"🍩", bossName:"Donutkongen"}
+];
+const PLAN = {
+  1:{dansk:[["picToWord","wordToPic","firstLetter"],["picToWord","wordToPic","missing","rhyme"],["missing","rhyme","build","sentence"],["build","sentence","missing","rhyme"]], d:D1,
+     mat:[["count","add","biggest"],["add","sub","count","friends"],["add","sub","friends","sequence","clock"],["add","sub","sequence","clock","biggest"]], m:M1,
+     logik:[["pattern","odd"],["pattern","odd"],["pattern","odd"],["pattern","odd"]], l:L1},
+  4:{dansk:[["synonym","antonym","wordClass","reading"],["compound","grammar","reading","spelling"],["grammar","spelling","reading","order","synonym"],["reading","order","spelling","grammar","wordClass"]], d:D4,
+     mat:[["add","sub","clock","money"],["add","sub","missing","story","money"],["story","missing","sequence","clock"],["story","add","sub","sequence","missing"]], m:M4,
+     logik:[["pattern","odd","balance"],["balance","odd","riddle"],["pattern","balance","riddle"],["pattern","balance","riddle"]], l:L4}
+};
+function makeLevel(grade, level) {
+  const t = level / 5 | 0, boss = level % 5 === 4, n = boss ? 10 : 8, plan = PLAN[grade];
+  const subjects = shuffle(boss ? ["dansk","dansk","dansk","dansk","mat","mat","mat","mat","logik","logik"] : ["dansk","dansk","dansk","mat","mat","mat","logik",pick(["dansk","mat"])]);
+  const used = new Set(), seen = new Set(), out = [];
+  const bags = {};
+  for (const fag of subjects.slice(0, n)) {
+    let task;
+    for (let i = 0; i < 40; i++) {
+      if (!bags[fag] || !bags[fag].length) {
+        const types = plan[fag][t].slice();
+        if (fag === "mat" && grade === 4 && allowTimes) types.push("times", "times");
+        bags[fag] = shuffle(types);
+      }
+      const kind = bags[fag].pop(), bank = fag === "dansk" ? plan.d : fag === "mat" ? plan.m : plan.l;
+      task = bank[kind](t, used);
+      const key = task.q + task.show + task.answer;
+      if (!seen.has(key)) { seen.add(key); break; }
+    }
+    out.push(task);
+  }
+  return out;
+}
+
+/* ================= gemte spillere ================= */
+let db = {players:[], current:-1};
+try { db = JSON.parse(localStorage.getItem("stjerneoerne")) || db; } catch (e) {}
+const save = () => { try { localStorage.setItem("stjerneoerne", JSON.stringify(db)); } catch (e) {} };
+const me = () => db.players[db.current];
+const totalStars = p => Object.values(p.stars).reduce((a, b) => a + b, 0);
+const HEROES = ["🦊","🐼","🐯","🐸","🦁","🐧","🐨","🐙"];
+const SHOP = [["hat","🧢",20],["hat","🎩",40],["hat","🎓",70],["hat","👑",150],["pet","🐣",30],["pet","🐶",50],["pet","🦄",100],["pet","🐉",200]];
+const avatar = (p, size = 52) => '<span class="avatar" style="font-size:' + size + 'px">' + p.hero + (p.hat ? '<span class="hat">' + p.hat + "</span>" : "") + (p.pet ? '<span class="pet">' + p.pet + "</span>" : "") + "</span>";
+
+/* ================= lyd og oplæsning ================= */
+let ac;
+function tone(f, dur = .15, delay = 0) {
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume();
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + delay;
+    o.type = "triangle"; o.frequency.value = f; g.gain.setValueAtTime(.14, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+const jingle = a => a.forEach((f, i) => tone(f, .18, i * .1));
+function speak(text) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/<[^>]*>/g, " ").replace(/_+/g, " hvad ").replace(/\p{Extended_Pictographic}/gu, ""));
+  u.lang = "da-DK"; u.rate = .85;
+  const v = speechSynthesis.getVoices().find(v => v.lang.startsWith("da")); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+function confetti(n = 80) {
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement("div"); c.className = "confetti";
+    Object.assign(c.style, {left:Math.random() * 100 + "vw", background:pick(["#ff5d7a","#ffd23f","#35c46a","#5b7cfa","#c86bff"]), animationDuration:1.4 + Math.random() * 1.6 + "s", animationDelay:Math.random() * .4 + "s"});
+    document.body.appendChild(c); setTimeout(() => c.remove(), 3600);
+  }
+}
+
+/* ================= skærme ================= */
+const $ = s => app.querySelector(s);
+function screen(html, actions = {}) {
+  window.speechSynthesis && speechSynthesis.cancel();
+  app.innerHTML = html; scrollTo(0, 0);
+  app.querySelectorAll("[data-a]").forEach(el => el.addEventListener("click", () => actions[el.dataset.a](el.dataset.v, el)));
+}
+
+function home() {
+  screen('<h1>⭐ Stjerneøerne ⭐</h1><div class="card"><h2>Hvem skal spille?</h2><div class="row">' +
+    db.players.map((p, i) => '<button class="white" data-a="play" data-v="' + i + '">' + avatar(p) + "<br>" + esc(p.name) + "<br><small>" + p.grade + ". klasse · ⭐ " + totalStars(p) + "</small></button>").join("") +
+    '<button class="green" data-a="new">➕ Ny spiller</button></div></div><button data-a="board">🏆 Familiens rangliste</button>',
+    {play:i => { db.current = +i; save(); map(); }, new:newPlayer, board});
+}
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function newPlayer() {
+  let grade = 1, hero = HEROES[0], times = false;
+  screen('<h1>Ny spiller</h1><div class="card"><h2>Hvad hedder du?</h2><input id="name" maxlength="12" autocomplete="off">' +
+    '<h2>Hvilken klasse går du i?</h2><div class="row"><button class="white on" data-a="grade" data-v="1">1. klasse</button><button class="white" data-a="grade" data-v="4">4. klasse</button></div>' +
+    '<h2>Vælg din helt</h2><div class="row">' + HEROES.map((h, i) => '<button class="white' + (i ? "" : " on") + '" data-a="hero" data-v="' + h + '" style="font-size:40px">' + h + "</button>").join("") + "</div>" +
+    '<div id="times" style="display:none"><h2>Gange og dele (4. klasse)</h2><button class="white" data-a="times">Ikke endnu</button></div></div>' +
+    '<div class="row"><button class="white" data-a="back">⬅ Tilbage</button><button class="green" data-a="ok">Start eventyret!</button></div>', {
+      grade:(v, el) => { grade = +v; mark(el); $("#times").style.display = grade === 4 ? "block" : "none"; },
+      hero:(v, el) => { hero = v; mark(el); },
+      times:(v, el) => { times = !times; el.textContent = times ? "Ja, tag gange og dele med" : "Ikke endnu"; el.classList.toggle("on", times); },
+      back:home,
+      ok:() => { db.players.push({name:$("#name").value.trim() || "Helten", grade, hero, times, stars:{}, coins:0, points:0, owned:[], hat:"", pet:""}); db.current = db.players.length - 1; save(); map(); }
+    });
+  function mark(el) { [...el.parentNode.children].forEach(c => c.classList.toggle("on", c === el)); }
+}
+
+function map() {
+  const p = me();
+  let next = 0; while (next < 19 && p.stars[next]) next++;
+  const html = WORLDS.map((w, wi) => '<div class="world" style="background:' + w.color + '"><h2>' + w.name + '</h2><div class="path">' +
+    [0, 1, 2, 3, 4].map(k => {
+      const i = wi * 5 + k, open = i <= next, s = p.stars[i] || 0;
+      return '<button class="level' + (i === next && !s ? " next" : "") + '" data-a="level" data-v="' + i + '"' + (open ? "" : " disabled") + ">" + (!open ? "🔒" : k === 4 ? w.boss : i + 1) + "<small>" + (open ? "★".repeat(s) + "☆".repeat(3 - s) : "") + "</small></button>";
+    }).join("") + "</div></div>").join("");
+  screen('<div class="top"><button class="white" data-a="home">⬅</button>' + avatar(p) + '<span class="pill">' + esc(p.name) + " · " + p.grade + '. klasse</span><span class="pill">⭐ ' + totalStars(p) + " · 🪙 " + p.coins + '</span></div><div class="row" style="margin-top:10px"><button data-a="shop">🛍️ Butik</button><button class="blue" data-a="board">🏆 Rangliste</button></div>' + html,
+    {home, shop, board, level:i => intro(+i)});
+}
+
+function intro(level) {
+  const w = WORLDS[level / 5 | 0], boss = level % 5 === 4;
+  screen('<div class="card"><div class="boss">' + (boss ? w.boss : "🗺️") + "</div><h2>" + (boss ? w.bossName + " spærrer vejen!" : "Bane " + (level + 1)) + "</h2><p style='font-size:22px'>" +
+    (boss ? "Hvert rigtigt svar rammer bossen. Få mindst 6 ud af 10 i første forsøg for at vinde." : "8 opgaver i dansk, matematik og logik. Få mindst 5 rigtige i første forsøg for at låse næste bane op.") +
+    '</p><div class="row"><button class="white" data-a="back">⬅ Kortet</button><button class="green" data-a="go">Kom så! ▶</button></div></div>', {back:map, go:() => play(level)});
+}
+
+function play(level) {
+  const p = me(); allowTimes = p.times;
+  const tasks = makeLevel(p.grade, level), boss = level % 5 === 4, w = WORLDS[level / 5 | 0];
+  const run = {i:0, right:0, streak:0, coins:0, points:0};
+  const show = () => {
+    const task = tasks[run.i];
+    let tries = 0, hints = 0, done = false, built = [];
+    const stage = boss
+      ? '<div class="boss" id="boss">' + w.boss + '</div><div class="hp"><div style="width:' + Math.max(0, 100 - run.right / 6 * 100) + '%"></div></div>'
+      : '<div class="track"><div class="runner" style="left:' + run.i / tasks.length * 100 + '%">' + avatar(p, 40) + '</div><div class="goal">🎁</div></div>';
+    const fag = {dansk:"📖 Dansk", mat:"🔢 Matematik", logik:"🧩 Logik"}[task.fag];
+    screen('<div class="top"><button class="white" data-a="quit">✖</button><span class="pill">' + fag + " · " + (run.i + 1) + " / " + tasks.length + '</span><span class="pill">🪙 ' + run.coins + (run.streak > 1 ? " · 🔥 " + run.streak : "") + "</span></div>" + stage +
+      '<div class="card"><div class="q">' + task.q + ' <button class="white" data-a="say" title="Læs op">🔊</button></div>' + task.show +
+      (task.tiles ? '<div id="slots" class="row"></div><div class="opts" id="tiles">' + task.tiles.map((t, i) => '<button data-a="tile" data-v="' + i + '">' + t + "</button>").join("") + '</div><button class="white" data-a="undo">⌫ Fortryd</button>'
+                  : '<div class="opts">' + task.options.map((o, i) => '<button data-a="opt" data-v="' + i + '">' + o + "</button>").join("") + "</div>") +
+      '<div class="feedback" id="fb"></div><div id="hint"></div><div class="row"><button class="blue" data-a="hint">💡 Ledetråd</button><button class="green" data-a="next" id="next" style="display:none">Videre ▶</button></div></div>', {
+        quit:map,
+        say:() => speak(task.q + ". " + (task.speakQ ? task.speak : task.options && p.grade === 1 && task.fag === "mat" ? task.show : "")),
+        hint:(v, el) => {
+          hints++;
+          $("#hint").innerHTML = '<div class="hintbox">💡 ' + task.hint + "</div>";
+          if (hints === 1) el.textContent = task.tiles ? "🔊 Hør hjælpen" : "✂️ Fjern et forkert svar";
+          else if (task.tiles) speak(task.speak || task.hint);
+          else {
+            const wrong = [...app.querySelectorAll(".opts button:not(:disabled)")].filter(b => task.options[b.dataset.v] !== task.answer);
+            if (wrong.length > 1) pick(wrong).disabled = true;
+            if (task.speak && task.fag === "dansk" && p.grade === 1) speak(task.speak);
+            el.disabled = true;
+          }
+        },
+        opt:(v, el) => {
+          if (done) return;
+          tries++;
+          if (task.options[v] === task.answer) { el.classList.add("right"); finishTask(true); }
+          else {
+            el.classList.add("wrong"); tone(180, .3); run.streak = 0;
+            setTimeout(() => el.disabled = true, 500);
+            if (tries === 1 && task.options.length > 2) $("#fb").textContent = "Ikke helt – prøv igen! 💪";
+            else { app.querySelectorAll(".opts button").forEach(b => { if (task.options[b.dataset.v] === task.answer) b.classList.add("right"); }); finishTask(false); }
+          }
+        },
+        tile:(v, el) => { if (done) return; built.push(+v); el.disabled = true; slots(); tone(500 + built.length * 60, .08); if (built.length === task.answer.length) check(); },
+        undo:() => { if (done || !built.length) return; app.querySelector('#tiles [data-v="' + built.pop() + '"]').disabled = false; slots(); },
+        next:() => { run.i++; run.i < tasks.length ? show() : result(level, run, tasks.length); }
+      });
+    function slots() { $("#slots").innerHTML = task.answer.map((_, i) => '<span class="slot">' + (built[i] !== undefined ? task.tiles[built[i]] : "") + "</span>").join(""); }
+    function check() {
+      tries++;
+      if (built.map(i => task.tiles[i]).join(task.join) === task.answer.join(task.join)) return finishTask(true);
+      tone(180, .3); run.streak = 0;
+      if (tries === 1) { $("#fb").textContent = "Ikke helt – prøv igen! 💪"; built = []; app.querySelectorAll("#tiles button").forEach(b => b.disabled = false); slots(); }
+      else finishTask(false);
+    }
+    function finishTask(ok) {
+      done = true;
+      const first = ok && tries === 1;
+      if (ok) {
+        if (first) { run.right++; run.streak++; }
+        const gain = (first ? 3 : 1) + (run.streak >= 3 ? 2 : 0) - (hints && first ? 1 : 0);
+        run.coins += gain; run.points += first ? 10 + Math.min(run.streak, 5) * 2 : 4;
+        jingle([523, 659, 784]); confetti(run.streak >= 3 ? 60 : 24);
+        $("#fb").textContent = pick(["Sådan! 🎉","Flot klaret! ⭐","Mega sejt! 🚀","Du er skarp! 🧠","Juhu! 🥳"]) + " +" + gain + " 🪙";
+        if (boss) { $("#boss").classList.add("hit"); app.querySelector(".hp div").style.width = Math.max(0, 100 - run.right / 6 * 100) + "%"; }
+        else app.querySelector(".runner").style.left = (run.i + 1) / tasks.length * 100 + "%";
+      } else $("#fb").textContent = "Det rigtige svar var: " + (task.tiles ? task.answer.join(task.join) : task.answer) + ". Næste gang kan du den!";
+      $("#next").style.display = "";
+    }
+    if (task.tiles) slots();
+    if (p.grade === 1) speak(task.speakQ ? task.speak + ". " + task.q : task.q);
+  };
+  show();
+}
+
+function result(level, run, n) {
+  const p = me(), boss = level % 5 === 4;
+  const stars = run.right >= n - 1 ? 3 : run.right >= Math.ceil(n * .75) ? 2 : run.right >= (boss ? 6 : 5) ? 1 : 0;
+  const better = Math.max(0, stars - (p.stars[level] || 0));
+  if (stars) p.stars[level] = Math.max(stars, p.stars[level] || 0);
+  const bonus = better * 10 + (boss && stars ? 25 : 0);
+  p.coins += run.coins + bonus; p.points += run.points; save();
+  screen('<div class="card">' + avatar(p, 90) + "<div class='stars'>" + (stars ? "⭐".repeat(stars) + "☆".repeat(3 - stars) : "💪") + "</div><h2>" +
+    (stars ? (boss ? "Du besejrede " + WORLDS[level / 5 | 0].bossName + "!" : "Bane " + (level + 1) + " klaret!") : "Godt forsøgt! Du er tæt på.") +
+    "</h2><p style='font-size:22px'>" + run.right + " ud af " + n + " rigtige i første forsøg<br>+" + (run.coins + bonus) + " 🪙 · +" + run.points + " point" + (bonus ? "<br>🎁 Skattekisten gav " + bonus + " ekstra mønter!" : "") +
+    '</p><div class="row"><button class="white" data-a="map">🗺️ Kortet</button><button data-a="again">🔁 Prøv igen</button>' + (stars && level < 19 ? '<button class="green" data-a="next">Næste bane ▶</button>' : "") + "</div></div>",
+    {map, again:() => play(level), next:() => intro(level + 1)});
+  if (stars) { confetti(150); jingle([523, 659, 784, 1047, 784, 1047]); }
+}
+
+function shop() {
+  const p = me();
+  screen('<div class="top"><button class="white" data-a="map">⬅ Kortet</button><span class="pill">🪙 ' + p.coins + '</span></div><div class="card shop"><h2>🛍️ Butikken</h2>' + avatar(p, 90) + '<div class="row" style="margin-top:14px">' +
+    SHOP.map(([kind, e, price], i) => {
+      const owned = p.owned.includes(e), on = p[kind] === e;
+      return '<button class="white' + (on ? " on" : "") + '" data-a="buy" data-v="' + i + '"' + (!owned && p.coins < price ? " disabled" : "") + ">" + e + "<small>" + (on ? "Har på" : owned ? "Tag på" : "🪙 " + price) + "</small></button>";
+    }).join("") + "</div></div>",
+    {map, buy:i => {
+      const [kind, e, price] = SHOP[i];
+      if (!p.owned.includes(e)) { p.coins -= price; p.owned.push(e); confetti(); jingle([784, 988, 1175]); p[kind] = e; }
+      else p[kind] = p[kind] === e ? "" : e;
+      save(); shop();
+    }});
+}
+
+function board() {
+  const list = db.players.slice().sort((a, b) => b.points - a.points);
+  screen('<h1>🏆 Ranglisten</h1><div class="card">' + (list.length ? "<table><tr><th></th><th></th><th>Navn</th><th>⭐</th><th>Point</th></tr>" +
+    list.map((p, i) => "<tr><td>" + (["🥇","🥈","🥉"][i] || i + 1) + "</td><td>" + avatar(p, 34) + "</td><td>" + esc(p.name) + " (" + p.grade + ". kl.)</td><td>" + totalStars(p) + "</td><td>" + p.points + "</td></tr>").join("") + "</table>" : "<p>Ingen spillere endnu.</p>") +
+    '</div><button class="white" data-a="back">⬅ Tilbage</button>', {back:() => me() ? map() : home()});
+}
+home();
+</script>
+</body>
+</html>
